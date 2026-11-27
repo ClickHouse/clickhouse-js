@@ -78,8 +78,10 @@ authors accepted. You do not need to open them.
     network events (a FIN of the server) and run the expired idle-socket
     timers (#294). That wait needs one full poll phase: two nested
     `setImmediate()` calls. One call is not enough, because from an I/O
-    callback it runs before the next poll phase. `setTimeout(0)` is enough,
-    but it adds at least 1 ms to each request. No wait in the event loop can
+    callback it runs before the next poll phase. `setTimeout(0)` adds at
+    least 1 ms to each request, and it is not always enough either: from an
+    I/O callback, its timer can fire before the poll phase that reads the FIN
+    (5 of 200 runs on Node.js 22.12). No wait in the event loop can
     close the window fully: other code can block the event loop after the
     wait. Each wait has its own gap: a blocking `setImmediate()` callback
     before the second callback of the double wait, or a blocking
@@ -174,12 +176,14 @@ authors accepted. You do not need to open them.
     Node.js 22.12.0 and Bun 1.4.4 do not. For a change to socket reuse or
     keep-alive, also run the tests on Bun and in a `node:22.12-slim`
     container.
-32. **Test stubs that wait for a fixed time.** A stub that emits `'response'`
-    or `'socket'` after its own `sleep(0)` depends on the waits of the client.
+32. **Tests that wait for a fixed time.** A stub that emits `'response'` or
+    `'socket'` after its own `sleep(0)`, or a local test server that closes a
+    socket after the test's `sleep(0)`, depends on the waits of the client.
     When the client waits differently, the event can come before the client
     listens, and the test hangs or fails at random. The stub must wait until
     the client adds a new listener (a test can use one stub for several
-    requests). Run the changed suites several times with a short
+    requests), and the server must react to the bytes of the request, not to
+    a timer. Run the changed suites several times with a short
     `--testTimeout` to find such races.
 33. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
     removes types without checking them. So read the types in changed test
