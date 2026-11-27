@@ -81,9 +81,14 @@ authors accepted. You do not need to open them.
     callback it runs before the next poll phase. `setTimeout(0)` is enough,
     but it adds at least 1 ms to each request. No wait in the event loop can
     close the window fully: other code can block the event loop after the
-    wait. For a change to this wait or to the socket lease, run the #294
-    tests and a load test with the old build and the new build (A/B), and
-    compare the connection errors.
+    wait. Each wait has its own gap: a blocking `setImmediate()` callback
+    before the second callback of the double wait, or a blocking
+    `setTimeout(0)` before the timer of `sleep(0)`. So "the same protection"
+    is not a claim that one probe can prove: compare the waits under load. For
+    a change to this wait or to the socket lease, run the #294 tests and a
+    load test with the old build and the new build (A/B), and compare the
+    connection errors. A check of the free sockets in JavaScript cannot find
+    a FIN that the event loop did not read yet.
 12. **Fixed-size write buffers hold whole rows.** An encoder never sends a half
     row, reports how many rows it wrote, and does not reuse a buffer that the
     transport did not finish sending (#911, #915).
@@ -169,43 +174,50 @@ authors accepted. You do not need to open them.
     Node.js 22.12.0 and Bun 1.4.4 do not. For a change to socket reuse or
     keep-alive, also run the tests on Bun and in a `node:22.12-slim`
     container.
-32. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
+32. **Test stubs that wait for a fixed time.** A stub that emits `'response'`
+    or `'socket'` after its own `sleep(0)` depends on the waits of the client.
+    When the client waits differently, the event can come before the client
+    listens, and the test hangs or fails at random. The stub must wait until
+    the client adds a new listener (a test can use one stub for several
+    requests). Run the changed suites several times with a short
+    `--testTimeout` to find such races.
+33. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
     removes types without checking them. So read the types in changed test
     files yourself: for example, a type annotation that names a value (a
     `const` object) is an error that no CI job finds (#1103).
-33. **Upstream SQL tests.** For transport, result-set or error-parsing changes,
+34. **Upstream SQL tests.** For transport, result-set or error-parsing changes,
     follow `tests/clickhouse-test-runner/AGENTS.md` and propose the
     `tests:run-core-sql` label.
 
 ## F. Security and privacy
 
-34. **No query text, request bodies or credentials in logs, errors or traces,**
+35. **No query text, request bodies or credentials in logs, errors or traces,**
     unless the user turned on the opt-in flag. Check each log call site and
     that the flag reaches it from the config. A user span attribute cannot set
     a reserved key such as `db.query.text` (#110, #520, #886, #950).
-35. User values reach SQL only as query parameters or through the existing
+36. User values reach SQL only as query parameters or through the existing
     escaping. TLS and auth defaults are not weaker than before.
 
 ## G. Changelog, docs, CI and packaging
 
-36. **Changelog** (rules in the root `AGENTS.md`): the right package
+37. **Changelog** (rules in the root `AGENTS.md`): the right package
     changelogs, the version heading (released or not: `git tag`; without tags,
     a top heading that equals the `package.json` version is released), the
     section
     (a change of released behavior goes under `## Breaking changes` or
     `## Migration Notes`), and each claim checked against the code (#1141).
-37. **Docs, skills and examples say what the code does:** option names, types,
+38. **Docs, skills and examples say what the code does:** option names, types,
     defaults, and what a method really does (`ping()` does not check
     credentials, `ping({ select: true })` does). They name only things that
     exist (#702). This includes contributor docs (README, CONTRIBUTING,
     `AGENTS.md`, harness docs). Run the `docs-drift-reviewer` agent in
     report-only mode.
-38. **Publish workflows:** path filters include `packages/client-common/src/**`
+39. **Publish workflows:** path filters include `packages/client-common/src/**`
     and the files that `prepack` copies; triggers list `main` and `release`
     (#914).
-39. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
+40. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
     `permissions:`, a dependency gate that fails closed (#769, #886).
-40. **Package config:** `main`, `types` and `exports` point to files that the
+41. **Package config:** `main`, `types` and `exports` point to files that the
     build emits; a devDependency that raises the Node.js floor updates
     `engines.node`; a blocking lint rule is `error` (#885, #643).
 
