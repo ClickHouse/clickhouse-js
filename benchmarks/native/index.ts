@@ -44,6 +44,17 @@ const httpUrl = process.env["CLICKHOUSE_HTTP_URL"] ?? "http://127.0.0.1:8123";
 const nativeUrl =
   process.env["CLICKHOUSE_NATIVE_URL"] ?? "tcp://127.0.0.1:9000";
 const beforeModulePath = process.env["NATIVE_BEFORE_MODULE"];
+/** `network_compression_method` for the server's answers to the compressed
+ *  native targets (e.g. `LZ4HC`). Unset, the server uses the client's `lz4`. */
+const nativeServerCompression = process.env["NATIVE_SERVER_COMPRESSION"];
+const nativeCompressedSettings =
+  nativeServerCompression === undefined
+    ? {}
+    : {
+        clickhouse_settings: {
+          network_compression_method: nativeServerCompression,
+        },
+      };
 const latencyRequests = intEnv("LATENCY_REQUESTS", 200);
 const concurrency = intEnv("CONCURRENCY", 16);
 const concurrentPerWorker = intEnv("CONCURRENT_PER_WORKER", 25);
@@ -658,6 +669,7 @@ async function run(): Promise<void> {
           url: nativeUrl,
           max_open_connections: Math.max(16, concurrency),
           compression: "lz4",
+          ...nativeCompressedSettings,
         }),
     });
   }
@@ -676,6 +688,7 @@ async function run(): Promise<void> {
         url: nativeUrl,
         max_open_connections: Math.max(16, concurrency),
         compression: "lz4",
+        ...nativeCompressedSettings,
       }),
   });
 
@@ -684,6 +697,9 @@ async function run(): Promise<void> {
   console.log(`  httpUrl:          ${httpUrl}`);
   console.log(`  nativeUrl:        ${nativeUrl}`);
   console.log(`  beforeModule:     ${beforeModulePath ?? "(none)"}`);
+  console.log(
+    `  nativeServerCompression: ${nativeServerCompression ?? "(client method)"}`,
+  );
   console.log(`  node:             ${process.version}`);
   console.log(
     `  expose-gc:        ${typeof (globalThis as { gc?: unknown }).gc === "function"}`,

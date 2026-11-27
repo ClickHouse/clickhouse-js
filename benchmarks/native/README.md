@@ -53,6 +53,7 @@ git worktree remove /tmp/ch-native-before
 - `CLICKHOUSE_HTTP_URL` (default: `http://127.0.0.1:8123`)
 - `CLICKHOUSE_NATIVE_URL` (default: `tcp://127.0.0.1:9000`)
 - `NATIVE_BEFORE_MODULE` — optional path to baseline `@clickhouse/client-native` `dist/index.js`
+- `NATIVE_SERVER_COMPRESSION` — optional `network_compression_method` for the server's answers to the compressed native targets (for example `LZ4HC`); unset, the server uses the client's `lz4`
 - `SCENARIOS` — comma-separated subset of scenario names to run
 - `ITERATIONS` (default: `7`), `WARMUP` (default: `2`)
 - `LATENCY_REQUESTS` (default: `200`), `CONCURRENCY` (default: `16`), `CONCURRENT_PER_WORKER` (default: `25`)
