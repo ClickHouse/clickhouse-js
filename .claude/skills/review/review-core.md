@@ -64,14 +64,26 @@ authors accepted. You do not need to open them.
    object mode, `highWaterMark` counts objects, not bytes (#1141).
 9. **Write Buffers, not strings, to `node:http`.** Node.js 24.22.0+ and 26.9.0+
    stall on non-ASCII strings: `'drain'` never comes (#1148,
-   nodejs/node#66781).
+   nodejs/node#66781). The stall needs a `write()` or a pipeline that waits
+   for `'drain'`. `end(data)` does not wait for it (a 4 MB non-ASCII string
+   passed on 24.22.3 and 26.13.1), but a Buffer is still the default.
 10. **Every wait, listener and timer has an exit.** Remove the listener on the
     caller's `AbortSignal` when the request ends. `unref()` internal timers and
     clear them on success and on error. A second `abort()` is safe (#167,
     #601).
 11. **Event-loop order.** Code that expects a fixed order of `setImmediate`,
     `process.nextTick` and microtasks breaks with other chunk sizes or a slow
-    consumer (#975).
+    consumer (#975). Before a request takes a socket from the pool,
+    `SocketPool.request()` waits until the event loop has read the pending
+    network events (a FIN of the server) and run the expired idle-socket
+    timers (#294). That wait needs one full poll phase: two nested
+    `setImmediate()` calls. One call is not enough, because from an I/O
+    callback it runs before the next poll phase. `setTimeout(0)` is enough,
+    but it adds at least 1 ms to each request. No wait in the event loop can
+    close the window fully: other code can block the event loop after the
+    wait. For a change to this wait or to the socket lease, run the #294
+    tests and a load test with the old build and the new build (A/B), and
+    compare the connection errors.
 12. **Fixed-size write buffers hold whole rows.** An encoder never sends a half
     row, reports how many rows it wrote, and does not reuse a buffer that the
     transport did not finish sending (#911, #915).
@@ -133,7 +145,10 @@ authors accepted. You do not need to open them.
 ## E. Tests
 
 25. **The tests of the changed behavior fail on the old code.** Run them against
-    the base commit in a second worktree.
+    the base commit in a second worktree. When the change must keep a
+    behavior (a refactor, a performance change), its guard tests pass on the
+    old code too. Then show that they fail on a mutant: for example, the new
+    code with the guard removed, or with a weaker form of it.
 26. **Both sides of each new branch:** option set and unset, input accepted and
     rejected, for each connection that uses it (#716, #879).
 27. **Unit and integration tests.** Integration tests use the real server. If a
@@ -148,7 +163,12 @@ authors accepted. You do not need to open them.
 31. **Runtimes:** Node.js 22, 24 and 26, Bun, and the Web client, where the code
     runs. If a runtime is not available locally, say so in one line and leave
     it to CI. Vitest with green tests but unhandled errors fails: check the
-    exit code.
+    exit code. Some Node.js releases have guards that hide a client bug:
+    Node.js 22.23.4, 22.23.5, 24.22.3 and 26.13.1 drop a free socket with a
+    pending read (a FIN of the server) when a request takes it from the pool;
+    Node.js 22.12.0 and Bun 1.4.4 do not. For a change to socket reuse or
+    keep-alive, also run the tests on Bun and in a `node:22.12-slim`
+    container.
 32. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
     removes types without checking them. So read the types in changed test
     files yourself: for example, a type annotation that names a value (a
@@ -220,3 +240,11 @@ chromium`.
 - `npm run lint`, `npm run typecheck` (only `src/`), `npm run prettier:check`.
 - `npm install` can change `package-lock.json`: restore it before you review,
   so that no reviewer reports it.
+- Other Node.js versions: the `node:22`, `node:24-slim` and `node:26-slim`
+  images with `docker run --rm --network host` (then `127.0.0.1:8123` is the
+  local server). A `node_modules` folder of macOS does not work in a Linux
+  container: run `npm ci` in a copy of the checkout, or bundle a script with
+  `npx esbuild <file> --bundle --platform=node --format=cjs`.
+- A performance claim needs numbers from the same machine: the old build,
+  the new build and a plain baseline (for example `http.request()`), with
+  several runs (`benchmarks/transport/` has a latency benchmark).
