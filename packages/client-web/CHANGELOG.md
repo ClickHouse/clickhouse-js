@@ -13,6 +13,7 @@
 - `ResultSet.stream()` and `ResultSet.json()` now detect in-band error rows in `JSONEachRow` and `JSONStringsEachRow` when `http_write_exception_in_output_format` is enabled. They report the server error instead of returning it as data, including when `exception` is the only result column. Real data in a column named `exception` stays as data, even if its value looks like a server error. ([#1168])
 - Export the `ResultStream`, `WithResponseHeaders`, `PingParamsWithEndpoint` and `PingParamsWithSelectQuery` types from `@clickhouse/client-web`. The public API uses them: `ResultStream` is the return type of `ResultSet.stream()`, `WithResponseHeaders` is part of `CommandResult` and `ExecResult`, and the two ping types are the members of the `PingParams` union. Before, you could not import them from the package root. This completes the fix for [#997] that started in [#1024]. Thanks to [@Saitgalin](https://github.com/Saitgalin), who found these types in [#998]. ([#1119])
 - In `JSONEachRow` and `JSONStringsEachRow`, an in-band error row at the end of the response with no newline after it is now detected. Before, the client did not read the bytes after the last newline, so the result was incomplete and there was no error. ClickHouse writes the newline, so this is a defensive fix. ([#1182])
+- `ResultSet.text()` no longer removes a U+FEFF (ZERO WIDTH NO-BREAK SPACE) at the start of the response, and `ResultSet.stream()` no longer removes a U+FEFF at the start of each row. Before, the client decoded the text as if this character were a byte order mark. With text formats such as `TabSeparated` or `CustomSeparated`, the first value of the first row (`text()`) or of each row (`stream()`) then lost one U+FEFF, with no error. ([#1240])
 
 [#975]: https://github.com/ClickHouse/clickhouse-js/pull/975
 [#997]: https://github.com/ClickHouse/clickhouse-js/issues/997
@@ -24,6 +25,7 @@
 [#1174]: https://github.com/ClickHouse/clickhouse-js/pull/1174
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
 [#1182]: https://github.com/ClickHouse/clickhouse-js/pull/1182
+[#1240]: https://github.com/ClickHouse/clickhouse-js/issues/1240
 
 # 1.25.0
 

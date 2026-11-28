@@ -10,7 +10,8 @@ export function isStream(obj: any): obj is ReadableStream {
 export async function getAsText(stream: ReadableStream): Promise<string> {
   let text = "";
 
-  const textDecoder = new TextDecoder();
+  // A U+FEFF at the start of the response is data, not a byte order mark.
+  const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
   const reader = stream.getReader();
 
   while (true) {
