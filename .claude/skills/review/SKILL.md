@@ -147,6 +147,9 @@ checkout):
 <sub>Reviewed with the clickhouse-js review skill (review-core.md at <sha>).</sub>
 ```
 
+If `git status --short -- .claude/skills/review/review-core.md` shows a change
+in that checkout, write `<sha>-dirty`, as `git describe --dirty` does.
+
 Show it to the user. Post it only after the user approves the final text, as
 one review. Add a label only when the user says so.
 
