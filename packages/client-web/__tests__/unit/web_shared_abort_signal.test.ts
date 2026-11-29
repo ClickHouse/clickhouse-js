@@ -115,6 +115,64 @@ describe("[Web] shared abort signal", () => {
     await expect(reader.read()).rejects.toThrow(/abort/i);
   });
 
+  it.each(["abort", "network error"])(
+    "forwards %s and removes the listener while the response queue is full",
+    async (failure) => {
+      const abort = new AbortController();
+      const removeListener = vi.spyOn(abort.signal, "removeEventListener");
+      const reason =
+        failure === "abort"
+          ? new DOMException("The operation was aborted.", "AbortError")
+          : new TypeError("Network error");
+      const { promise: queued, resolve: markQueued } =
+        Promise.withResolvers<void>();
+      let fail!: () => void;
+      const pull = vi.fn(
+        (controller: ReadableStreamDefaultController<Uint8Array>) => {
+          controller.enqueue(new TextEncoder().encode("0\n"));
+          markQueued();
+        },
+      );
+      const conn = buildWebConnection(async (_input, init) => {
+        const body = new ReadableStream<Uint8Array>(
+          {
+            start(controller) {
+              fail = () => controller.error(reason);
+              init?.signal?.addEventListener("abort", fail, { once: true });
+            },
+            pull,
+          },
+          { highWaterMark: 0 },
+        );
+        return new Response(body);
+      });
+      const result = await conn.query({
+        query: "SELECT number FROM system.numbers",
+        abort_signal: abort.signal,
+      });
+      const reader = result.stream.getReader();
+      const onError = vi.fn();
+      void reader.closed.catch(onError);
+
+      await queued;
+      expect(pull).toHaveBeenCalledTimes(1);
+      if (failure === "abort") {
+        abort.abort();
+      } else {
+        fail();
+      }
+
+      await vi.waitFor(() => {
+        expect(removeListener).toHaveBeenCalledWith(
+          "abort",
+          expect.any(Function),
+        );
+        expect(onError).toHaveBeenCalledWith(reason);
+      });
+      await expect(reader.read()).rejects.toBe(reason);
+    },
+  );
+
   it("drops the abort listener when the request finishes", async () => {
     const summary = {
       read_rows: "1",

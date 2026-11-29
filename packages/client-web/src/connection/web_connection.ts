@@ -418,6 +418,13 @@ function bodyThatReleasesOnSettle(
   };
   const reader = body.getReader();
   return new ReadableStream<Uint8Array>({
+    start(controller) {
+      // A full queue stops pull(), but the source can still fail.
+      void reader.closed.catch((err: unknown) => {
+        finish();
+        controller.error(err);
+      });
+    },
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
