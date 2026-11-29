@@ -244,7 +244,8 @@ does not do what it says is always a normal finding.
 
 ## Commands
 
-- Set up a checkout: the `setup` skill (`npm install`, `npm run build`).
+- Set up a checkout: the `setup` skill, but install with `npm ci`, not
+  `npm install`; then `npm run build`.
 - Unit tests, no server: `npm run test:node:unit`, `npm run test:web:unit`.
   One file (by name): `npm --prefix packages/client-node run test:unit -- run
 <name>`. The Web unit tests need a browser: `npx playwright install
@@ -254,8 +255,9 @@ chromium`.
   `docker compose up -d` from the main checkout. In a second worktree, start
   the main checkout's containers: Compose uses fixed container names.
 - `npm run lint`, `npm run typecheck` (only `src/`), `npm run prettier:check`.
-- `npm install` can change `package-lock.json`: restore it before you review,
-  so that no reviewer reports it.
+- `npm install` can change `package-lock.json`; `npm ci` does not. Do not
+  restore a lockfile with `git checkout`: the change under review can have
+  lockfile edits on purpose.
 - Other Node.js versions: the `node:22`, `node:24-slim` and `node:26-slim`
   images with `docker run --rm --network host` (then `127.0.0.1:8123` is the
   local server). A `node_modules` folder of macOS does not work in a Linux

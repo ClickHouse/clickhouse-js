@@ -23,8 +23,10 @@ the report.
   issue, and the reviews that exist. Do not repeat a point that another
   reviewer made; say that you agree.
 - **Range:** `git diff <base> <head>`.
-- **Branch:** `git diff main...<branch>`. **Nothing:** `git diff`, else
-  `git diff main...HEAD`.
+- **Branch:** `git diff main...<branch>`.
+- **Nothing:** the uncommitted changes: `git diff HEAD` (staged and unstaged)
+  and the untracked files that `git status --short` shows (read the new
+  ones). When there are no uncommitted changes, `git diff main...HEAD`.
 - Write the intent in one or two sentences: what the change promises, and what
   must stay true. Decide the kind: bug fix, feature, or other.
 - Read the root `AGENTS.md` and the `AGENTS.md` nearest to each changed file.
@@ -35,11 +37,17 @@ the report.
 - A PR from another person: a separate worktree under `.local/` (git-ignored),
   for example `git worktree add .local/pr<n> <pr-head>`. Do not push to the
   author's branch.
-- After `npm install`, restore `package-lock.json` if it changed.
+- Install with `npm ci`, in the root and in each `examples/` package that the
+  change touches. `npm ci` does not change `package-lock.json`, so no install
+  edits get into the review, and you do not have to restore a lockfile (a
+  restore can delete lockfile edits that are part of the change). When
+  `npm ci` fails because the lockfile and `package.json` do not match, that is
+  a finding.
 
 ## 3. Tests
 
-- Run the setup skill if `node_modules` is missing. Then choose the tests by
+- If `node_modules` is missing, use the setup skill, but install with
+  `npm ci` (step 2). Then choose the tests by
   what the change touches (commands in `review-core.md`):
   - client code: the unit tests of the changed packages, then the
     integration tests;
@@ -56,8 +64,12 @@ the report.
   checkout's `node_modules` into it: the workspace links in
   `node_modules/@clickhouse/` would point to the new code. Do not use
   `git stash`.
-  When the change has no test, write a small probe test in `.local/` and run
-  it on both commits.
+  When the change has no test, write a small probe test. Vitest runs only
+  the files under `packages/<pkg>/__tests__/` (see the package's
+  `vitest.config.ts`), so put the probe there, with a name such as
+  `zz_probe.test.ts`, in the base worktree and in the review checkout. Run it
+  by name on both, and delete it before step 4, so that no reviewer sees it as
+  part of the change.
 - **A run counts only when** the exit code is 0, the summary shows a test
   count above 0, and the new tests are in the output as run, not skipped. A
   run that must fail (for example a `KNOWN_FAILURES` group) counts when it
@@ -81,8 +93,9 @@ your own conclusions. Ask it to attack the assumptions of the change.
    in the other client.
 2. **Bug review:** the built-in `code-review` skill at `high`, with the exact
    range or PR in its arguments, and no `--comment` and no `--fix`. It runs
-   as a fork and gets only its arguments, so restore setup changes (such as
-   `package-lock.json`) first. If it is not available, a second fresh subagent
+   as a fork and gets only its arguments, so when it starts, the checkout
+   must hold no files other than the change (no probe test, no install
+   edits). If it is not available, a second fresh subagent
    that looks only for bugs.
 3. **Docs:** when the change touches user docs or contributor docs (README,
    CONTRIBUTING, `AGENTS.md`, harness docs) or what they describe, the
