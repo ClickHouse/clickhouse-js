@@ -50,12 +50,12 @@ authors accepted. You do not need to open them.
    names and types, not the exception (#975, #1085, #1168).
 4. **Error parsing** gives a `ClickHouseError` with the right code, also when
    the message contains the parser's own markers such as `, Stack trace (`
-   (#1174).
+   (#1174, #1181).
 5. **Chunk boundaries.** The network cuts the body at any byte: inside a row,
    inside a multi-byte UTF-8 character, inside a marker. Check the code that
    keeps the rest of a chunk, and the last row with no newline (#1167).
 6. **Rows that the client has but the caller did not read** reach the caller
-   before the error, or the loss is documented (#1167).
+   before the error, or the loss is documented (#1167, #1182).
 7. **A promise that wraps a stream settles on every end:** `end`, `error`, and
    `close` with no `end` before it. Prefer `for await` or `pipeline()` to a
    hand-made promise with listeners. A custom Writable's `final(callback)`
@@ -73,24 +73,23 @@ authors accepted. You do not need to open them.
     #601).
 11. **Event-loop order.** Code that expects a fixed order of `setImmediate`,
     `process.nextTick` and microtasks breaks with other chunk sizes or a slow
-    consumer (#975). Before a request takes a socket from the pool,
-    `SocketPool.request()` waits until the event loop has read the pending
-    network events (a FIN of the server) and run the expired idle-socket
-    timers (#294). That wait needs one full poll phase: two nested
-    `setImmediate()` calls. One call is not enough, because from an I/O
-    callback it runs before the next poll phase. `setTimeout(0)` adds at
-    least 1 ms to each request, and it is not always enough either: from an
-    I/O callback, its timer can fire before the poll phase that reads the FIN
-    (5 of 200 runs on Node.js 22.12). No wait in the event loop can
-    close the window fully: other code can block the event loop after the
-    wait. Each wait has its own gap: a blocking `setImmediate()` callback
-    before the second callback of the double wait, or a blocking
-    `setTimeout(0)` before the timer of `sleep(0)`. So "the same protection"
-    is not a claim that one probe can prove: compare the waits under load. For
-    a change to this wait or to the socket lease, run the #294 tests and a
-    load test with the old build and the new build (A/B), and compare the
-    connection errors. A check of the free sockets in JavaScript cannot find
-    a FIN that the event loop did not read yet.
+    consumer (#975). Before each request, `SocketPool.request()` waits for one
+    timer tick (`sleep(0)`, about 1 ms). Then the event loop runs the due
+    timers and, almost always, a poll phase before the agent picks a free
+    socket: it runs an overdue idle-socket timer and reads a server close or
+    unsolicited bytes on an idle socket (#294, #1239). The comment there says
+    why one `setImmediate()` and `eagerly_destroy_stale_sockets` do not
+    replace it. A change that removes or replaces the wait is a finding unless
+    it brings measurements. No wait in the event loop closes the window
+    fully: other code can block the event loop after the wait, and `sleep(0)`
+    fails when its timer is already due before the next poll phase. So "the
+    same protection" is not a claim that one probe can prove. For a change to
+    this wait or to the socket lease, run the tests that the comment names
+    (`node_socket_pool_yield_*.test.ts` and two tests in
+    `node_abort_request.test.ts`) and a load test with the old build and the
+    new build (A/B), and compare the connection errors. A check of the free
+    sockets in JavaScript cannot find a FIN that the event loop did not read
+    yet.
 12. **Fixed-size write buffers hold whole rows.** An encoder never sends a half
     row, reports how many rows it wrote, and does not reuse a buffer that the
     transport did not finish sending (#911, #915).
@@ -184,7 +183,10 @@ authors accepted. You do not need to open them.
     the client adds a new listener (a test can use one stub for several
     requests), and the server must react to the bytes of the request, not to
     a timer. Run the changed suites several times with a short
-    `--testTimeout` to find such races.
+    `--testTimeout` to find such races. A test of a blocked event loop uses
+    `blockEventLoop()` and `startServerInWorker()` from
+    `packages/client-node/__tests__/utils/event_loop.ts`: a server in the
+    test's own thread cannot act while the test blocks the loop (#1239).
 33. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
     removes types without checking them. So read the types in changed test
     files yourself: for example, a type annotation that names a value (a
