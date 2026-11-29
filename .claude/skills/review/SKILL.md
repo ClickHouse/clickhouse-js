@@ -88,9 +88,9 @@ your own conclusions. Ask it to attack the assumptions of the change.
 
 1. **Checklist:** a fresh subagent first picks the sections of
    `review-core.md` that the changed files touch, then goes through their
-   items: OK (with `file:line`) or finding. It does not list the items that do
-   not apply. It reads the code around the diff, the callers, and the twin code
-   in the other client.
+   items by ID: OK (with `file:line`) or finding. It does not list the items
+   that do not apply. It reads the code around the diff, the callers, and the
+   twin code in the other client.
 2. **Bug review:** the built-in `code-review` skill at `high`, with the exact
    range or PR in its arguments, and no `--comment` and no `--fix`. It runs
    as a fork and gets only its arguments, so when it starts, the checkout
@@ -124,8 +124,10 @@ that it was not independent.
 
 Result first: can it merge, yes or no, and the one main reason. Then:
 
-- the findings, most severe first: `file:line`, what is wrong, what goes wrong
-  for a user (a concrete scenario), the evidence, and the fix;
+- the findings, most severe first. Each one starts with the ID of the
+  `review-core.md` item that it applies, for example `[A3]`, or `[—]` when no
+  item applies. Then: `file:line`, what is wrong, what goes wrong for a user
+  (a concrete scenario), the evidence, and the fix;
 - the test results: unit, integration, old-code check;
 - the reviewer findings that you rejected, one line each;
 - what you did not check.
@@ -135,8 +137,20 @@ Keep it short. Do not list the checklist items that do not apply.
 ## 7. GitHub (only when the user asks)
 
 Write the review as a draft in `.local/pr<n>-review.md`: a short thank-you, the
-main points, and the inline comments (file, line, text). Show it to the user.
-Post it only after the user approves the final text, as one review. Add a
-label only when the user says so.
+main points, and the inline comments (file, line, text). Each finding starts
+with its item ID, as in the report. The draft ends with this line. `<sha>` is
+the last commit that changed the `review-core.md` that you read
+(`git log -1 --format=%h -- .claude/skills/review/review-core.md` in that
+checkout):
+
+```markdown
+<sub>Reviewed with the clickhouse-js review skill (review-core.md at <sha>).</sub>
+```
+
+If `git status --short -- .claude/skills/review/review-core.md` shows a change
+in that checkout, write `<sha>-dirty`, as `git describe --dirty` does.
+
+Show it to the user. Post it only after the user approves the final text, as
+one review. Add a label only when the user says so.
 
 Remove the worktrees under `.local/` when the review is done.
