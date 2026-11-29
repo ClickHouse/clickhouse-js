@@ -39,6 +39,30 @@ describe("sessions settings", () => {
   );
 
   it.skipIf(!isOnEnv(TestEnv.LocalSingleNode))(
+    "should use the URL session instead of the configured session",
+    async () => {
+      const sessionId = "test-session-" + guid();
+      const url = new URL("http://127.0.0.1:8123");
+      url.searchParams.set("session_id", sessionId);
+      client = createTestClient({
+        url: url.toString(),
+        session_id: "test-session-" + guid(),
+      });
+
+      const tableName = "temp_table_" + guid();
+      await client.command({
+        query: getTempTableDDL(tableName),
+        session_id: sessionId,
+      });
+      const result = await client.query({
+        query: "SELECT id FROM " + tableName,
+        format: "JSONEachRow",
+      });
+      expect(await result.json()).toEqual([]);
+    },
+  );
+
+  it.skipIf(!isOnEnv(TestEnv.LocalSingleNode))(
     "should use session override",
     async () => {
       // no session_id by default

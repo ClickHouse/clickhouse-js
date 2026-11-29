@@ -236,7 +236,7 @@ export class ClickHouseClient<Stream = unknown> {
     );
     this.connectionParams = getConnectionParams(configWithURL, logger);
     this.clientClickHouseSettings = this.connectionParams.clickhouse_settings;
-    this.sessionId = config.session_id;
+    this.sessionId = configWithURL.session_id;
     this.role = config.role;
     this.connection = config.impl.make_connection(
       configWithURL,
