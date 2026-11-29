@@ -279,6 +279,22 @@ describe("parseError", () => {
     );
   });
 
+  it.each([
+    "boom (2), Stack trace (not a stack)",
+    "boom (2), Stack trace (when copying this message, always include the lines below):",
+  ])(
+    "keeps the full message without a type after a group that cannot be a type: %s",
+    (message) => {
+      const error = parseError(
+        `Code: 395. DB::Exception: ${message} y`,
+      ) as ClickHouseError;
+      expect(error).toBeInstanceOf(ClickHouseError);
+      expect(error.code).toBe("395");
+      expect(error.type).toBeUndefined();
+      expect(error.message).toBe(`${message} y`);
+    },
+  );
+
   it("returns a plain Error without a type when the text does not start as a server error", () => {
     const text = "Proxy failure. Error: 502. Upstream Exception: timeout";
     const error = parseError(text);
