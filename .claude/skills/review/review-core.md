@@ -119,7 +119,10 @@ it.
   `node_abort_request.test.ts`) and a load test with the old build and the
   new build (A/B), and compare the connection errors. A check of the free
   sockets in JavaScript cannot find a FIN that the event loop did not read
-  yet.
+  yet. A branch that destroys an expired socket leaves the current request with
+  a live socket, its body and its timeout. A loop that destroys free sockets
+  iterates a copy of `freeSockets`, and runs only when `keep_alive.enabled` is
+  true and `idle_socket_ttl` is more than 0 (#645, #648, #649).
 - A12. **Fixed-size write buffers hold whole rows.** An encoder never sends a half
   row: it yields only whole rows, so the caller knows which rows it sent. It
   does not reuse a buffer that the transport did not finish sending (#911,
