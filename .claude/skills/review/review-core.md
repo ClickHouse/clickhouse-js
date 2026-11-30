@@ -305,7 +305,13 @@ it.
   only on `release` (`main` never publishes) and publish `latest` by a
   `workflow_dispatch` on `release`. Their path filters include
   `packages/client-common/**` and the files that `prepack` copies. The
-  other publish workflows run only by hand (#914).
+  other publish workflows run only by hand (#914). A publish workflow, and a
+  workflow that uses the shared Cloud service, has a `concurrency` group at
+  workflow level (`needs:` orders the jobs of one run only). With
+  `cancel-in-progress: true`, the key separates the triggers
+  (`github.event_name`), so that a manual run does not cancel a push run (#670).
+  With `cancel-in-progress: false`, a stuck run blocks the queue for GitHub's
+  default of 6 hours, so each job has `timeout-minutes` (#1076).
 - G4. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
   `permissions:`, a dependency gate that fails closed (#769, #886).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
