@@ -266,6 +266,8 @@ does not do what it says is always a normal finding.
   endless loop: #911, #915), a second guard after validation, or a guard for
   an API that all supported runtimes have;
 - a breaking or deprecation note for a version that was never released;
+- a fix or a test for an API marked `@deprecated`: it is never released
+  (#892, #964 were closed);
 - performance claims with no measurement, unless the code shows the
   avoidable work (a copy of a whole body only to count its bytes, string
   concatenation per row) (#828, #908);
