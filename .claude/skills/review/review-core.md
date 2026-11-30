@@ -52,7 +52,9 @@ in its section. A removed item stays in the list with its ID and the text
   without `await` on purpose, so that its rejection fails the run.
 - A3. **Errors after HTTP 200.** The server can send rows and then an exception in
   the body, marked with the tag from `x-clickhouse-exception-tag`
-  (`EXCEPTION_TAG_HEADER_NAME`). Both `result_set.ts` files must find it, in
+  (`EXCEPTION_TAG_HEADER_NAME`). With `http_write_exception_in_output_format`
+  on, `JSONEachRow` and `JSONStringsEachRow` end instead with an untagged
+  `{"exception": "..."}` row. Both `result_set.ts` files must find it, in
   every format and read mode, with no false positive on a successful body
   that contains similar text. In `...WithNames` formats the first rows are
   names and types, not the exception (#975, #1085, #1168).
