@@ -149,7 +149,10 @@ it.
   when the user sends the same one: at client level and per call, in any
   letter case, as a header and as a setting. `X-ClickHouse-Format` wins over
   `default_format`, and formats have aliases (`TSV` = `TabSeparated`)
-  (#1085).
+  (#1085). A setting that the client starts to send on every request is tested
+  on the oldest and the newest supported server, and for a user whose profile
+  constrains it (a `readonly` user, a `CONST` setting), as
+  `default_format_constraint.test.ts` does (#1085).
 - B4. **Binary formats need a binary reader.** `ResultSet.stream()` is line-based:
   Parquet, Arrow and RowBinary need the raw stream. `row.json()` is only for
   JSON formats (#702).
