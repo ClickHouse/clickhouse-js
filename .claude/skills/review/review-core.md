@@ -214,7 +214,13 @@ it.
 - E2. **Both sides of each new branch:** option set and unset, input accepted and
   rejected, for each connection that uses it (#716, #879).
 - E3. **Unit and integration tests.** Integration tests use the real server. If a
-  test cannot exist, the PR says why.
+  test cannot exist, the PR says why. A live test of a mid-stream exception pins
+  the server's output settings (`max_block_size`, `max_threads: 1`,
+  `output_format_parallel_formatting: 0`,
+  `http_write_exception_in_output_format`), so that the server sends the same
+  rows before the exception block in each run. A Web live test also sets
+  `enable_http_compression: 0`: with compression, the server keeps the first
+  rows and answers 500 with no exception block (#975).
 - E4. **The run exercises the PR's code.** A harness resolves the client from the
   checkout, not from npm. A new suite is in CI. A replaced runner keeps the
   old cases (#735, #920).
