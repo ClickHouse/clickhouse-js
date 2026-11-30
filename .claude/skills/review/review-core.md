@@ -140,7 +140,11 @@ it.
   and ignores that setting when the request sets it: each URL parameter and,
   with `use_multipart_params`, the SQL and each `param_*` part. So multipart
   does not lift a size limit (#1089). A multipart body has no request
-  compression: the server answers "No boundary line found" (#1146).
+  compression: the server answers "No boundary line found" (#1146). Code that
+  reads a setting from `clickhouse_settings` accepts each form of its value
+  (`1`, `'1'`, `true`; a URL gives strings) (#660). A client option does not
+  cancel the setting: `enable_http_compression: 1` sends `Accept-Encoding` also
+  when `decompress_response` is off (#836).
 - B3. **Settings and headers that the client sends itself.** Check what happens
   when the user sends the same one: at client level and per call, in any
   letter case, as a header and as a setting. `X-ClickHouse-Format` wins over
