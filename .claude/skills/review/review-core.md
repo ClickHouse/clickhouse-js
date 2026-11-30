@@ -295,7 +295,10 @@ it.
 - G2. **Docs, skills and examples say what the code does:** option names, types,
   defaults, and what a method really does (`ping()` does not check
   credentials, `ping({ select: true })` does). They name only things that
-  exist (#702). This includes contributor docs (README, CONTRIBUTING,
+  exist (#702). A code snippet in docs or skills is valid code in the language
+  of its fence (no `import type` in a `js` block), and it imports or defines all
+  that it uses (`createClient`, `client`, `crypto` from `node:crypto`) (#652,
+  #805). This includes contributor docs (README, CONTRIBUTING,
   `AGENTS.md`, harness docs). Run the `docs-drift-reviewer` agent in
   report-only mode.
 - G3. **Publish workflows:** the three client publish workflows push-trigger
