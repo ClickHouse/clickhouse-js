@@ -220,7 +220,11 @@ it.
   `http_write_exception_in_output_format`), so that the server sends the same
   rows before the exception block in each run. A Web live test also sets
   `enable_http_compression: 0`: with compression, the server keeps the first
-  rows and answers 500 with no exception block (#975).
+  rows and answers 500 with no exception block (#975). An integration test that
+  creates a user or a role also works on `local_cluster`, where nginx sends each
+  request to one of two nodes: it creates them `ON CLUSTER '{cluster}'`, as
+  `packages/client-common/__tests__/fixtures/read_only_user.ts` does, or it runs
+  only on `TestEnv.LocalSingleNode`.
 - E4. **The run exercises the PR's code.** A harness resolves the client from the
   checkout, not from npm. A new suite is in CI. A replaced runner keeps the
   old cases (#735, #920).
