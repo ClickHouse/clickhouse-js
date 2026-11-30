@@ -135,7 +135,12 @@ it.
   as `TupleParam` (closed series #1065 to #1072, issue #1074).
 - B2. **Server settings are modeled as the server does.** A setting listed as
   client-only is dropped with no error. Use the server's value range
-  (`readonly` is `0 | 1 | 2`; a UInt64 value can be a string) (#706, #422).
+  (`readonly` is `0 | 1 | 2`; a UInt64 value can be a string) (#706, #422). The
+  server caps each field of a request at `http_max_field_value_size` (128 KiB)
+  and ignores that setting when the request sets it: each URL parameter and,
+  with `use_multipart_params`, the SQL and each `param_*` part. So multipart
+  does not lift a size limit (#1089). A multipart body has no request
+  compression: the server answers "No boundary line found" (#1146).
 - B3. **Settings and headers that the client sends itself.** Check what happens
   when the user sends the same one: at client level and per call, in any
   letter case, as a header and as a setting. `X-ClickHouse-Format` wins over
