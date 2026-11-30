@@ -318,7 +318,11 @@ it.
   publish runs only on its branch (`if: github.ref == 'refs/heads/release'`)
   (#669, #958).
 - G4. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
-  `permissions:`, a dependency gate that fails closed (#769, #886).
+  `permissions:`, a dependency gate that fails closed (#769, #886). Also pinned:
+  the actions of GitHub, such as actions/checkout, a script that a workflow
+  downloads (a URL with a commit SHA, not a branch), and the installs that a
+  workflow runs (`npm ci`, not `npm install`; Python packages by hash) (#644,
+  #958, #1076).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
   build emits; a devDependency that raises the Node.js floor updates
   `engines.node`; a blocking lint rule is `error` (#885, #643).
