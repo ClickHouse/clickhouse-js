@@ -261,8 +261,10 @@ does not do what it says is always a normal finding.
   memory risk") with no test or trace;
 - the wording of comments, PR descriptions and doc margins;
 - the intent of test code (a helper started without `await` on purpose);
-- runtime validation in hot-path writers, a second guard after validation,
-  or a guard for an API that all supported runtimes have;
+- runtime validation in hot-path writers of what the value's type already
+  guarantees or the server rejects (not a check that stops wrong bytes or an
+  endless loop: #911, #915), a second guard after validation, or a guard for
+  an API that all supported runtimes have;
 - a breaking or deprecation note for a version that was never released;
 - performance claims with no measurement;
 - node/web duplication.
