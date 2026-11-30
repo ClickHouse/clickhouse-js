@@ -140,7 +140,9 @@ in its section. A removed item stays in the list with its ID and the text
   there needs both changelogs and tests in both clients.
 - C3. **Web code does not assume Node.js.** `fetch` network errors are opaque (no
   `ECONNREFUSED`), CORS can fail a request, some browsers cannot stream
-  request bodies, and `keepalive` is not TCP keep-alive (#685, #224).
+  request bodies, and `keepalive` is not TCP keep-alive (#685). `fetch`
+  takes only string header values, so header options are
+  `Record<string, string>` (#224).
 
 ## D. Public API
 
