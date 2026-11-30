@@ -328,15 +328,19 @@ it.
   not hide its failure with `|| true` (#1045).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
   build emits; a devDependency that raises the Node.js floor updates
-  `engines.node`; a blocking lint rule is `error` (#885, #643). A new or bumped
-  dependency keeps the peer ranges compatible (the Vitest browser packages need
-  the exact `vitest` version) and leaves one copy of a package with shared state
-  (the OpenTelemetry core package), and the same PR brings the config changes
-  that it needs (#553, #697, #816, #852). A change of the Node.js floor or of
-  the CI matrix also updates the Node.js versions that README, CONTRIBUTING,
-  RELEASING and the skills state. These call a version LTS only from its Active
-  LTS date: an even release becomes LTS in October of its year (#705, #735,
-  #906).
+  `engines.node` (#885, #643). A lint or `tsconfig` change drops no check: a
+  check that leaves `tsconfig.base.json` comes back as an ESLint rule that fails
+  the lint, and an ignore entry does not leave out a whole type of file (#40,
+  #646). The ESLint configs make each rule a warning (`onlyWarn()` in
+  `eslint.config.base.mjs`), and the lint scripts run `eslint --max-warnings=0`,
+  so a warning fails CI (#848). A new or bumped dependency keeps the peer ranges
+  compatible (the Vitest browser packages need the exact `vitest` version) and
+  leaves one copy of a package with shared state (the OpenTelemetry core
+  package), and the same PR brings the config changes that it needs (#553, #697,
+  #816, #852). A change of the Node.js floor or of the CI matrix also updates
+  the Node.js versions that README, CONTRIBUTING, RELEASING and the skills
+  state. These call a version LTS only from its Active LTS date: an even release
+  becomes LTS in October of its year (#705, #735, #906).
 
 ## Low-value findings
 
