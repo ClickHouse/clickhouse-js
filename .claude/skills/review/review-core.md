@@ -311,7 +311,12 @@ it.
   `cancel-in-progress: true`, the key separates the triggers
   (`github.event_name`), so that a manual run does not cancel a push run (#670).
   With `cancel-in-progress: false`, a stuck run blocks the queue for GitHub's
-  default of 6 hours, so each job has `timeout-minutes` (#1076).
+  default of 6 hours, so each job has `timeout-minutes` (#1076). A privileged
+  workflow (a publish, or one that runs on `pull_request_target` or
+  `workflow_run`) runs only trusted code: under `pull_request_target` it never
+  checks out the head or the merge commit of the PR, and a `workflow_dispatch`
+  publish runs only on its branch (`if: github.ref == 'refs/heads/release'`)
+  (#669, #958).
 - G4. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
   `permissions:`, a dependency gate that fails closed (#769, #886).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
