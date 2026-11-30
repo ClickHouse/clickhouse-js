@@ -38,7 +38,7 @@ in its section. A removed item stays in the list with its ID and the text
 - A1. **An error reaches the caller.** The client does not log an error and go on.
   Every error path rejects the promise or fails the stream. A Node.js callback
   with a falsy first argument means success, so wrap a non-Error value
-  (#1141: the insert resolved and 499 of 1000 rows were lost).
+  (#1141: the insert resolved, and the table had only 499 of the 1000 rows).
 
   ```js
   catch (e) { callback(e) }                                            // wrong
