@@ -68,8 +68,12 @@ in its section. A removed item stays in the list with its ID and the text
   before the error, or the loss is documented (#1167, #1182).
 - A7. **A promise that wraps a stream settles on every end:** `end`, `error`, and
   `close` with no `end` before it. Prefer `for await` or `pipeline()` to a
-  hand-made promise with listeners. A custom Writable's `final(callback)`
-  calls its callback (#520, #542, #836).
+  hand-made promise with listeners. Not `pipeline()` where rows must reach a
+  slow consumer before the error (A6): it destroys the next stream when the
+  source fails, and a destroyed stream discards its buffer, so the Node.js
+  `ResultSet.stream()` and `decompress()` use `pipe()` and
+  `Stream.finished()` (#1182). A custom Writable's `final(callback)` calls
+  its callback (#520, #542, #836).
 - A8. **Backpressure.** When `write()` returns `false`, wait for `'drain'`. In
   object mode, `highWaterMark` counts objects, not bytes (#1141).
 - A9. **Write Buffers, not strings, to `node:http`.** Node.js 24.22.0+ and 26.9.0+
