@@ -145,6 +145,9 @@ jobs:
           - node: 24
             clickhouse: "26.10"
             log_level: undefined
+          - node: 24
+            clickhouse: "26.11"
+            log_level: undefined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
