@@ -332,7 +332,11 @@ it.
   dependency keeps the peer ranges compatible (the Vitest browser packages need
   the exact `vitest` version) and leaves one copy of a package with shared state
   (the OpenTelemetry core package), and the same PR brings the config changes
-  that it needs (#553, #697, #816, #852).
+  that it needs (#553, #697, #816, #852). A change of the Node.js floor or of
+  the CI matrix also updates the Node.js versions that README, CONTRIBUTING,
+  RELEASING and the skills state. These call a version LTS only from its Active
+  LTS date: an even release becomes LTS in October of its year (#705, #735,
+  #906).
 
 ## Low-value findings
 
