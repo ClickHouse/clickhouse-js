@@ -227,7 +227,10 @@ it.
   only on `TestEnv.LocalSingleNode`.
 - E4. **The run exercises the PR's code.** A harness resolves the client from the
   checkout, not from npm. A new suite is in CI. A replaced runner keeps the
-  old cases (#735, #920).
+  old cases (#735, #920). An example in `examples/` runs alone in the CI
+  examples run: it creates the tables that it uses (with `ENGINE` and
+  `ORDER BY`), its fixture files are committed, and it ends with
+  `await client.close()` (#693, #697).
 - E5. **No silent skips.** A skipped test names its reason and issue. A missing
   test dependency fails the run (#708: a missing jinja2 skipped the template
   tests with only a warning).
