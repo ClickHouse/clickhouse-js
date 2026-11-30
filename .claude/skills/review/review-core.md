@@ -263,7 +263,10 @@ it.
 - E9. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
   removes types without checking them. So read the types in changed test
   files yourself: for example, a type annotation that names a value (a
-  `const` object) is an error that no CI job finds (#1103).
+  `const` object) is an error that no CI job finds (#1103). Test configs and
+  params are typed, not cast (`as ClickHouseSettings`, `as any`): a cast hides a
+  misspelled option, such as `keep_alive: { enable: true }` for `enabled`, and
+  the test then passes with the default (#597, #619, #820).
 - E10. **Upstream SQL tests.** For transport, result-set or error-parsing changes,
   follow `tests/clickhouse-test-runner/AGENTS.md` and propose the
   `tests:run-core-sql` label.
