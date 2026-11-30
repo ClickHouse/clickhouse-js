@@ -328,7 +328,11 @@ it.
   not hide its failure with `|| true` (#1045).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
   build emits; a devDependency that raises the Node.js floor updates
-  `engines.node`; a blocking lint rule is `error` (#885, #643).
+  `engines.node`; a blocking lint rule is `error` (#885, #643). A new or bumped
+  dependency keeps the peer ranges compatible (the Vitest browser packages need
+  the exact `vitest` version) and leaves one copy of a package with shared state
+  (the OpenTelemetry core package), and the same PR brings the config changes
+  that it needs (#553, #697, #816, #852).
 
 ## Low-value findings
 
