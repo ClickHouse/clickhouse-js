@@ -149,7 +149,7 @@ in its section. A removed item stays in the list with its ID and the text
   check that starts to validate something (make it opt-in, #442), a change of
   how a value is parsed. In TypeScript: a wider union, a new required
   generic, a required constructor parameter, an `enum` replaced by an object
-  (#793), a stricter compiler flag that changes the published `.d.ts`.
+  (#768), a stricter compiler flag that changes the published `.d.ts` (#793).
   Exception: a change to behavior that was never released (check `git tag`)
   is not breaking.
 - D2. **A new option exists in both clients** when it makes sense in both, with the
