@@ -36,6 +36,16 @@ in its section. A removed item stays in the list with its ID and the text
 - `pre_existing`: a real problem that the change did not cause and does not
   promise to fix. Propose an issue; do not block the PR.
 
+A vulnerability that is not public yet (the test is in
+`.claude/skills/issue-classification/SKILL.md`) in code that is on `main`
+or in a release goes into a private security report, never into an issue,
+a PR comment or the GitHub draft, whatever its severity (root `AGENTS.md`,
+#1155). This includes code that the change touches and does not fix (also
+an incomplete fix), and a vulnerability that you can neither confirm nor
+rule out. A vulnerability that only the new code of the change adds is a
+`must_fix` finding: describe the defect and the fix, not how to exploit
+it.
+
 ## A. Errors and streams (check these first)
 
 - A1. **An error reaches the caller.** The client does not log an error and go on.
