@@ -322,7 +322,10 @@ it.
   the actions of GitHub, such as actions/checkout, a script that a workflow
   downloads (a URL with a commit SHA, not a branch), and the installs that a
   workflow runs (`npm ci`, not `npm install`; Python packages by hash) (#644,
-  #958, #1076).
+  #958, #1076). Shell in `run:` steps: a step with no `shell:` runs `bash -e`,
+  and `shell: bash` adds `-o pipefail`. A step that uses the output of a command
+  checks that the command succeeded (`if out=$(curl -sf ...); then`), and does
+  not hide its failure with `|| true` (#1045).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
   build emits; a devDependency that raises the Node.js floor updates
   `engines.node`; a blocking lint rule is `error` (#885, #643).
