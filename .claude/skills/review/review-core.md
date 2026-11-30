@@ -244,7 +244,10 @@ it.
   pending read (a FIN of the server) when a request takes it from the pool;
   Node.js 22.12.0 and Bun 1.4.4 do not. For a change to socket reuse or
   keep-alive, also run the tests on Bun and in a `node:22.12-slim`
-  container.
+  container. Node.js 22 accepts a cut zstd frame with no error
+  (nodejs/node#64592, fixed in 24.20.0 and 26.6.0): a zstd response that ends
+  inside the frame gives a partial result and no error. Run a test of response
+  decompression with a cut body also on Node.js 22.
 - E8. **Tests that wait for a fixed time.** A stub that emits `'response'` or
   `'socket'` after its own `sleep(0)`, or a local test server that closes a
   socket after the test's `sleep(0)`, depends on the waits of the client.
