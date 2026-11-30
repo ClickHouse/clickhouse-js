@@ -112,7 +112,7 @@ in its section. A removed item stays in the list with its ID and the text
 
 - B1. **No SQL parsing in the client.** No regex, lexer or string search on the
   user's query. Use a server setting, a header, or an explicit wrapper such
-  as `TupleParam` (closed series #1067 to #1072).
+  as `TupleParam` (closed series #1065 to #1072, issue #1074).
 - B2. **Server settings are modeled as the server does.** A setting listed as
   client-only is dropped with no error. Use the server's value range
   (`readonly` is `0 | 1 | 2`; a UInt64 value can be a string) (#706, #422).
