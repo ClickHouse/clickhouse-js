@@ -1,8 +1,11 @@
 # clickhouse-js review core
 
 What to check in a change to `ClickHouse/clickhouse-js`, and how to weigh it.
-The `SKILL.md` next to this file says how to run a review. This file is the
-only place for the review criteria: other review instructions point here.
+The `SKILL.md` next to this file says how to run a review. This file has the
+review criteria: the root `AGENTS.md` and `.agents/skills/review/SKILL.md`
+point here. `.github/instructions/review.instructions.md` has its own rules
+and does not point here. Where its changelog rule differs (the version of a
+new heading), the root `AGENTS.md` and G1 apply.
 
 Each item is a check to apply to the code that the diff touches. Read the
 code, the callers, and the twin code in the other client. Do not mark an item
