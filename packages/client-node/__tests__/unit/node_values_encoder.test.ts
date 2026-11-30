@@ -101,6 +101,27 @@ describe("[Node.js] ValuesEncoder", () => {
       });
     });
 
+    // An http.ClientRequest that gets non-ASCII strings can stop on some
+    // Node.js releases (nodejs/node#66781), so the request must get Buffers.
+    it("should send Buffers for a raw format stream that has an encoding", async () => {
+      const lines = ["1,é\n", "2,日本語😀\n"];
+      for (const format of rawFormats) {
+        const values = Stream.Readable.from(lines, {
+          objectMode: false,
+        }).setEncoding("utf8");
+        const result = encoder.encodeValues(values, format as DataFormat);
+        const chunks: unknown[] = [];
+        for await (const chunk of result) {
+          chunks.push(chunk);
+        }
+        expect(chunks.length).toBeGreaterThan(0);
+        expect(chunks.every((chunk) => Buffer.isBuffer(chunk))).toBe(true);
+        expect(Buffer.concat(chunks as Buffer[]).toString()).toBe(
+          lines.join(""),
+        );
+      }
+    });
+
     it("should encode JSON streams per line", async () => {
       for (const format of jsonFormats) {
         const values = Stream.Readable.from(["foo", "bar"], {

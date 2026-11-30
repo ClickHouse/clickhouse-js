@@ -22,6 +22,13 @@ export class NodeValuesEncoder implements ValuesEncoder<Stream.Readable> {
     if (isStream(values)) {
       // TSV/CSV/CustomSeparated formats don't require additional serialization
       if (!values.readableObjectMode) {
+        // A stream with an encoding, for example
+        // `fs.createReadStream(path, "utf8")`, emits strings. The request
+        // must get Buffers (see `mapStream`), and a PassThrough stream
+        // changes each string that it gets to a Buffer.
+        if (values.readableEncoding !== null) {
+          return Stream.pipeline(values, new Stream.PassThrough(), pipelineCb);
+        }
         return values;
       }
       // JSON* formats streams
