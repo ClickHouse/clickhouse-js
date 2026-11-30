@@ -105,8 +105,9 @@ in its section. A removed item stays in the list with its ID and the text
   sockets in JavaScript cannot find a FIN that the event loop did not read
   yet.
 - A12. **Fixed-size write buffers hold whole rows.** An encoder never sends a half
-  row, reports how many rows it wrote, and does not reuse a buffer that the
-  transport did not finish sending (#911, #915).
+  row: it yields only whole rows, so the caller knows which rows it sent. It
+  does not reuse a buffer that the transport did not finish sending (#911,
+  #915).
 
 ## B. Requests, settings and values
 
