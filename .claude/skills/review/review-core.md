@@ -232,9 +232,11 @@ in its section. A removed item stays in the list with its ID and the text
   exist (#702). This includes contributor docs (README, CONTRIBUTING,
   `AGENTS.md`, harness docs). Run the `docs-drift-reviewer` agent in
   report-only mode.
-- G3. **Publish workflows:** path filters include `packages/client-common/src/**`
-  and the files that `prepack` copies; triggers list `main` and `release`
-  (#914).
+- G3. **Publish workflows:** the three client publish workflows push-trigger
+  only on `release` (`main` never publishes) and publish `latest` by a
+  `workflow_dispatch` on `release`. Their path filters include
+  `packages/client-common/**` and the files that `prepack` copies. The
+  other publish workflows run only by hand (#914).
 - G4. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
   `permissions:`, a dependency gate that fails closed (#769, #886).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
