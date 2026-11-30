@@ -131,6 +131,14 @@ in its section. A removed item stays in the list with its ID and the text
 - B5. **Precision and time.** 64-bit integers, Decimal and DateTime64 do not go
   through a `number`. To a coarser time unit, floor: do not round, do not
   truncate toward zero (#908, #911).
+- B6. **Value codecs follow the server's type grammar.** The value codecs
+  are the RowBinary codec in `skills/clickhouse-js-node-rowbinary/` and its
+  type parser `packages/datatype-parser`. A change there reads each type
+  string as the server does: type names in any letter case, the width of
+  a bare `Enum` (16-bit when a value is outside -128..127), Enum elements
+  with no number (`Enum8('a', 'b')`), duplicate `Map` keys, rows of zero
+  bytes (only `Tuple()` columns). A wrong width gives no error: it shifts
+  every later column (#1130, #1138, #996, #1000).
 
 ## C. Both clients and shared code
 
