@@ -180,7 +180,8 @@ in its section. A removed item stays in the list with its ID and the text
   checkout, not from npm. A new suite is in CI. A replaced runner keeps the
   old cases (#735, #920).
 - E5. **No silent skips.** A skipped test names its reason and issue. A missing
-  test dependency fails the run (#708).
+  test dependency fails the run (#708: a missing jinja2 skipped the template
+  tests with only a warning).
 - E6. **Assertions check the result,** not only "did not throw". A fuzz or a
   generator that leaves out some inputs needs a separate test for them.
 - E7. **Runtimes:** Node.js 22, 24 and 26, Bun, and the Web client, where the code
