@@ -269,7 +269,11 @@ it.
   the test then passes with the default (#597, #619, #820).
 - E10. **Upstream SQL tests.** For transport, result-set or error-parsing changes,
   follow `tests/clickhouse-test-runner/AGENTS.md` and propose the
-  `tests:run-core-sql` label.
+  `tests:run-core-sql` label. A change to the harness keeps it a faithful
+  `clickhouse-client` replacement: it forwards the server settings, parses argv
+  like the original, writes each output format as `clickhouse-client` does (a
+  JSON `null` stays `null`), echoes each statement once, and rejects an unknown
+  env value and an empty test selection (#706, #708, #1169).
 
 ## F. Security and privacy
 
