@@ -171,4 +171,39 @@ describe("parseArgs", () => {
     const a = parseArgs(["--max-threads=4"]);
     expect(a.serverSettings).toEqual({ max_threads: "4" });
   });
+
+  it.each([
+    [["--async_insert", "0", "--enable_parallel_replicas", "0"]],
+    [["--async_insert=0", "--enable_parallel_replicas=0"]],
+    [["--async-insert", "0", "--enable-parallel-replicas", "0"]],
+  ])(
+    "forwards the feature-tag settings of clickhouse-test as server settings: %j",
+    (argv) => {
+      expect(parseArgs(argv).serverSettings).toEqual({
+        async_insert: "0",
+        enable_parallel_replicas: "0",
+      });
+    },
+  );
+
+  it("forwards the feature-tag settings in the command line of a .sql test of clickhouse-test", () => {
+    const a = parseArgs([
+      "--log_comment",
+      "03531_insert_removing_sparse_transform.sql-test_x",
+      "--database=test_x",
+      "--send_logs_level=warning",
+      "--multiquery",
+      "--enable_parallel_replicas",
+      "0",
+      "--async_insert",
+      "0",
+      "--client_logs_file=/tmp/test.stderr-fatal",
+    ]);
+    expect(a.serverSettings).toEqual({
+      enable_parallel_replicas: "0",
+      async_insert: "0",
+    });
+    expect(a.database).toBe("test_x");
+    expect(a.sendLogsLevel).toBe("warning");
+  });
 });
