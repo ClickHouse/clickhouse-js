@@ -21,7 +21,7 @@ try {
   // On ClickHouse 26.11+, a `KILL QUERY` that finds no query fails
   // (see the `kill_throw_if_noop` setting). Wait until the query runs.
   // If the query fails before that, stop waiting and throw its error.
-  await Promise.race([waitUntilRunning(query_id), selectPromise]);
+  await waitUntilRunning(query_id, selectPromise);
 
   // Similarly, a mutation can be cancelled.
   // See also: https://clickhouse.com/docs/en/sql-reference/statements/kill#kill-mutation
@@ -46,18 +46,30 @@ try {
   await client.close();
 }
 
-async function waitUntilRunning(query_id: string): Promise<void> {
-  for (let attempt = 0; attempt < 50; attempt++) {
+async function waitUntilRunning(
+  query_id: string,
+  selectPromise: Promise<unknown>,
+): Promise<void> {
+  let selectFailed = false;
+  selectPromise.catch(() => {
+    selectFailed = true;
+  });
+  // When the query fails, stop at the next check. Each request and each delay
+  // ends before that check, so no request runs after this function returns.
+  for (let attempt = 0; attempt < 50 && !selectFailed; attempt++) {
     const resultSet = await client.query({
       query:
         "SELECT 1 FROM system.processes WHERE query_id = {query_id: String}",
       query_params: { query_id },
       format: "JSONEachRow",
     });
-    if ((await resultSet.json()).length > 0) {
+    if ((await resultSet.json()).length > 0 && !selectFailed) {
       return;
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  if (selectFailed) {
+    await selectPromise; // throws the error of the query
   }
   throw new Error(`The query ${query_id} did not start in 5 seconds`);
 }
