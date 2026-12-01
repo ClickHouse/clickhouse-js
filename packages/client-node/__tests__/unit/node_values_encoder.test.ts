@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import type {
   DataFormat,
@@ -119,6 +119,32 @@ describe("[Node.js] ValuesEncoder", () => {
         expect(Buffer.concat(chunks as Buffer[]).toString()).toBe(
           lines.join(""),
         );
+      }
+    });
+
+    it("should give the error of a raw format stream that has an encoding to the reader and not log it", async () => {
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      try {
+        const sourceError = new Error("source failed");
+        const values = new Stream.Readable({
+          objectMode: false,
+          read() {
+            this.destroy(sourceError);
+          },
+        }).setEncoding("utf8");
+        const result = encoder.encodeValues(values, "CSV");
+        await expect(
+          (async () => {
+            for await (const _ of result) {
+              // no data comes before the error
+            }
+          })(),
+        ).rejects.toBe(sourceError);
+        expect(consoleError).not.toHaveBeenCalled();
+      } finally {
+        consoleError.mockRestore();
       }
     });
 

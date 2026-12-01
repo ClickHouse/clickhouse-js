@@ -27,7 +27,11 @@ export class NodeValuesEncoder implements ValuesEncoder<Stream.Readable> {
         // must get Buffers (see `mapStream`), and a PassThrough stream
         // changes each string that it gets to a Buffer.
         if (values.readableEncoding !== null) {
-          return Stream.pipeline(values, new Stream.PassThrough(), pipelineCb);
+          return Stream.pipeline(values, new Stream.PassThrough(), () => {
+            // No log of the error: `Stream.pipeline` destroys the
+            // PassThrough stream with it, and the request gives it to the
+            // caller.
+          });
         }
         return values;
       }
