@@ -6,7 +6,7 @@
 #   # <test>  # [<id>]                known failure of group <id> (see the end
 #                                     of this file); it does not run
 #
-# Running: 10353.
+# Running: 10358.
 # Known failures: 539 in 8 groups.
 
 00001_select_1
@@ -1540,6 +1540,7 @@
 01413_allow_non_metadata_alters
 01413_alter_update_supertype
 01413_if_array_uuid
+01413_rows_events
 01413_truncate_without_table_keyword
 01414_bloom_filter_index_with_const_column
 01414_freeze_does_not_prevent_alters
@@ -2604,6 +2605,7 @@
 02185_range_hashed_dictionary_open_ranges
 02185_split_by_char
 02186_range_hashed_dictionary_intersecting_intervals
+02187_insert_values_with_mv
 02187_test_final_and_limit_modifier
 02188_parser_dictionary_primary_key
 02188_table_function_format
@@ -2755,6 +2757,7 @@
 02304_grouping_set_order_by
 02304_grouping_sets_with_rollup_cube
 02304_orc_arrow_parquet_string_as_string
+02306_part_types_profile_events
 02306_window_move_row_number_fix
 02307_join_get_array_null
 02310_generate_multi_columns_with_uuid
@@ -5323,6 +5326,7 @@
 03525_transform_null_in_subqeury_with_not_nullable_type
 03529_quantile_deterministic_ubsan
 03530_insert_into_distributed_different_types_sparseness
+03531_insert_removing_sparse_transform
 03532_divideOrNull_jit_crash
 03532_dynamic_column_inside_map_rollback
 03532_redis_empty_variant_key
@@ -5700,6 +5704,7 @@
 03721_statistics_alter_type_bug
 03722_function_trim_ltrim_rtrim_alias
 03722_iceberg_hash_bug
+03722_max_insert_block_size_bytes_client_row_format
 03722_normal_projection_key_columns
 03722_random_utf8_bug
 03723_incorrect_implicit_projection
