@@ -4,9 +4,11 @@
 
 - Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor of `@clickhouse/client` was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. An install on Node.js 20 now emits an `EBADENGINE` warning. ([#1124])
 - `ClickHouseError.message` no longer ends with the whitespace before the error type (`Table x already exists.` instead of `Table x already exists. `). `code` and `type` do not change. If your code compares the exact message text, update it. ([#1181])
+- `ResultSet.text()` now keeps a U+FEFF at the start of the response (see Bug fixes). ClickHouse does not write a byte order mark, so this character is always data. But when a query reads a stored file that starts with a UTF-8 byte order mark, for example with `file()`, `url()` or `s3()` and the input format `RawBLOB` or `LineAsString`, the server returns the byte order mark as data. Before, `text()` removed it. Now `text()` returns it. If your code must not get it, remove it yourself, for example with `text.replace(/^\uFEFF/, '')`. ([#1241])
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
+[#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241
 
 ## Bug fixes
 
