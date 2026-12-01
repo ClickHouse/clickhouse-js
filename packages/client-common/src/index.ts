@@ -169,9 +169,14 @@ export {
   transformUrl,
   withCompressionHeaders,
   withHttpSettings,
+  withoutHeader,
+  FORMAT_HEADER_NAME,
   isCredentialsAuth,
   isJWTAuth,
   extractErrorAtTheEndOfChunk,
+  endsWithExceptionMarker,
+  matchExceptionBlockStart,
+  errorFromExceptionBlock,
   CARET_RETURN,
 } from "./utils";
 export { LogWriter, DefaultLogger, type LogWriterParams } from "./logger";

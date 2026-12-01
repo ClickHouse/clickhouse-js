@@ -1,10 +1,77 @@
-# Unreleased
+# 1.26.0
+
+## Migration Notes
+
+- Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor of `@clickhouse/client` was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. An install on Node.js 20 now emits an `EBADENGINE` warning. ([#1124])
+- `ClickHouseError.message` no longer ends with the whitespace before the error type (`Table x already exists.` instead of `Table x already exists. `). `code` and `type` do not change. If your code compares the exact message text, update it. ([#1181])
+
+[#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
+[#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
 
 ## Bug fixes
 
 - Quote table identifiers in insert queries while preserving dots inside quoted names and qualified database/table names. ([#1018])
+- Fixed the detection of mid-stream exceptions (ClickHouse 25.11+) in `ResultSet.stream()`. A bare `\r\n` in a _successful_ response body is no longer mistaken for an error: an exception is confirmed only by the `__exception__` marker together with the random per-response `x-clickhouse-exception-tag` token. This unbreaks streaming binary formats such as `Parquet` and CRLF-terminated `CSV` / `TSV` (`output_format_*_crlf_end_of_line`). The exception block is now also detected when it is split across several chunks of the response: it is buffered until it is complete, its bytes are not emitted as rows, and the error contains the full server message. The rows that the server sent before the exception block reach the consumer before the error, also with `for await`. If the exception block is malformed, the stream fails with an error instead of hanging the event loop. ([#975])
+- `ClickHouseError.type` is now the type of the error, also when the message has other `(UPPERCASE)` groups before it, such as a type name (`Nullable(JSON)`), a token of a syntax error (`failed at position 38 (TABLE)`) or `(NULL)`. Before, the client took the first such group, so `type` was wrong (for example `JSON` instead of `ILLEGAL_TYPE_OF_ARGUMENT`) and `message` was cut there. This also works with the `stacktrace` setting, for a request with a `session_id`, and when the message has text such as `(FOO) (version 1)` or `(ABC), Stack trace (` in the message of `throwIf`. For a wrapped error, such as `CANNOT_EXTRACT_TABLE_STRUCTURE` around `INCORRECT_DATA`, `type` is now the type of the outer error, which has the same `code`. ([#1174], [#1181])
+- `ResultSet.stream()` and `ResultSet.json()` now detect in-band error rows in `JSONEachRow` and `JSONStringsEachRow` when `http_write_exception_in_output_format` is enabled. They report the server error instead of returning it as data, including when `exception` is the only result column. Real data in a column named `exception` stays as data, even if its value looks like a server error. ([#1168])
+- Export the `ResultStream`, `WithResponseHeaders`, `PingParamsWithEndpoint` and `PingParamsWithSelectQuery` types from `@clickhouse/client`. The public API uses them: `ResultStream` is the return type of `ResultSet.stream()`, `WithResponseHeaders` is part of `CommandResult` and `ExecResult`, and the two ping types are the members of the `PingParams` union. Before, you could not import them from the package root. This completes the fix for [#997] that started in [#1024]. Thanks to [@Saitgalin](https://github.com/Saitgalin), who found these types in [#998]. ([#1119])
+- (Node.js only) An insert from an object-mode stream no longer sends each row as a separate HTTP chunk. Before, each row added about 5 bytes of chunk framing, and the stream code and the HTTP code processed the rows one at a time. For example, an insert of 1000 `JSONEachRow` rows of the form `{ x: i }` sent 1000 chunks and 14,895 bytes. It now sends 1 chunk and 9,903 bytes. This also makes stream inserts with request compression much faster: in our test, a gzip insert of 1M small rows took 0.5 s instead of 6.9 s. The client sends the collected rows when they reach about 64 Ki characters, at the end of the current turn of the event loop, and at the end of the stream. This way, a slow source does not keep its rows in the buffer. ([#988], [#1141])
+- (Node.js only) A stream insert with a row that the client cannot encode, for example a row with a `BigInt` value or an object with a circular reference, now fails with the encoding error. Before, with Node.js 22, the error was an uncaught exception that stopped the process. ([#1141])
+- (Node.js only) With Node.js 24.22.0 and later 24.x releases, and with Node.js 26.9.0 and later 26.x releases, an insert from an object-mode stream (for example `JSONEachRow`) with non-ASCII text, such as `é` or `日本語`, could stop after about 64 KiB of the request body and fail with a timeout. The cause is a bug in `http.ClientRequest` of these Node.js releases ([nodejs/node#66781]): it waited for a `'drain'` event that did not come when the client wrote strings. The client now writes the encoded rows as Buffers. Earlier Node.js releases, for example 22.x, were not affected. Node.js fixed the bug in [nodejs/node#66782], but Node.js 24.22.3 and 26.13.1 do not have that fix. ([#1148])
+- (Node.js only) `ResultSet.stream()` and `ResultSet.json()` no longer lose rows when a mid-stream error comes and the consumer is slower than the network. Before, the stream failed when the client found the error, and Node.js then discarded the rows that the consumer did not read yet. Also, the server closes the connection after the error, and the response stream discarded its buffer, which can hold the end of the response with the error: the consumer then got `Error: aborted` (`ECONNRESET`) instead of the `ClickHouseError`. Now the consumer gets all the rows before the error, then the server error, with `for await`, `'data'` listeners and `'readable'` with `read()`, also with response compression. In our test (100k rows, then the error, 1 ms for each batch), the old client failed with `Error: aborted` after 77–79% of the rows, and with gzip compression after 27–55% of the rows. A network error also comes after the rows that were received before it. ([#1182])
+- In `JSONEachRow` and `JSONStringsEachRow`, an in-band error row at the end of the response with no newline after it is now detected. Before, the client did not read the bytes after the last newline, so the result was incomplete and there was no error. ClickHouse writes the newline, so this is a defensive fix. ([#1182])
 
+[#975]: https://github.com/ClickHouse/clickhouse-js/pull/975
+[#988]: https://github.com/ClickHouse/clickhouse-js/issues/988
+[#997]: https://github.com/ClickHouse/clickhouse-js/issues/997
+[#998]: https://github.com/ClickHouse/clickhouse-js/pull/998
 [#1018]: https://github.com/ClickHouse/clickhouse-js/pull/1018
+[#1024]: https://github.com/ClickHouse/clickhouse-js/pull/1024
+[#1119]: https://github.com/ClickHouse/clickhouse-js/pull/1119
+[#1141]: https://github.com/ClickHouse/clickhouse-js/pull/1141
+[#1148]: https://github.com/ClickHouse/clickhouse-js/pull/1148
+[#1168]: https://github.com/ClickHouse/clickhouse-js/pull/1168
+[#1174]: https://github.com/ClickHouse/clickhouse-js/pull/1174
+[#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
+[#1182]: https://github.com/ClickHouse/clickhouse-js/pull/1182
+[nodejs/node#66781]: https://github.com/nodejs/node/issues/66781
+[nodejs/node#66782]: https://github.com/nodejs/node/pull/66782
+
+# 1.25.0
+
+## Migration Notes
+
+- `query()` now sends its `format` to the server as the `default_format` setting, instead of appending `FORMAT <format>` to the SQL (see Improvements below). No code change is required, but check the following:
+  - The query text recorded in `system.query_log`, in logs and in traces no longer ends with `FORMAT <format>`. Adjust anything that matches on that suffix.
+  - A `FORMAT` clause in the query itself is no longer a syntax error: the server uses it, and if it differs from the `format` option, `query()` throws an error that names both formats. With a `tracer` configured, that error is recorded on the `clickhouse.query.stream` span ([#1103]). Remove the clause, or use `exec()` if you need full control over the SQL.
+  - A user whose profile locks `default_format` with a `<constraints>` entry (possible on ClickHouse 26.x) fails every `query()` with `SETTING_CONSTRAINT_VIOLATION`. Allow changing `default_format` for that user. ([#1085])
+
+[#1085]: https://github.com/ClickHouse/clickhouse-js/pull/1085
+[#1103]: https://github.com/ClickHouse/clickhouse-js/pull/1103
+
+## Improvements
+
+- `query()` now sends the query as written and passes its `format` to the server as the `default_format` setting, instead of appending `FORMAT <format>` to the SQL. This matches the Go, Rust and Java clients, and fixes queries that failed because of the appended clause:
+  - a trailing semicolon followed by a comment, such as `SELECT 1; -- note`, no longer fails with `Multi-statements are not allowed` ([#973]);
+  - `FORMAT` is no longer placed after a trailing `SETTINGS` clause, which some older servers rejected ([#970]);
+  - the short `SHOW ROW POLICIES` syntax works ([#759]).
+
+  The `format` option overrides a `default_format` set in `clickhouse_settings`. An `X-ClickHouse-Format` request header set via `http_headers` (on the client or on the call) is not sent by `query()`, as the server would prefer it over `default_format`; the other methods still send it. ([#1085])
+
+- `command()` and `exec()` now also send the query as written, without removing trailing semicolons, as the server accepts them. The one exception is `exec()` with `values`: the server reads the data right after the statement and rejects a `;` before it, so trailing semicolons are still removed there. ([#1085])
+
+- When the server reports an error in a JSON output format (with `http_write_exception_in_output_format` enabled, the error that occurs while it writes the result comes back as `{"exception": "..."}`), `ClickHouseError.message` no longer keeps the JSON escaping, for example `\"` instead of `"`. ([#1085])
+
+[#759]: https://github.com/ClickHouse/clickhouse-js/issues/759
+[#970]: https://github.com/ClickHouse/clickhouse-js/issues/970
+[#973]: https://github.com/ClickHouse/clickhouse-js/issues/973
+[#1085]: https://github.com/ClickHouse/clickhouse-js/pull/1085
+
+## Bug fixes
+
+- (Node.js only) `ResultSet.close()` no longer throws an uncaught `ResultSet has been closed` error when the `ResultSet` wraps a stream that has no `error` listener. ([#1087])
+
+[#1087]: https://github.com/ClickHouse/clickhouse-js/pull/1087
 
 # 1.24.1
 
