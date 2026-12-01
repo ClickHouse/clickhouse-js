@@ -150,6 +150,11 @@ checkout):
 If `git status --short -- .claude/skills/review/review-core.md` shows a change
 in that checkout, write `<sha>-dirty`, as `git describe --dirty` does.
 
+Read the PR description too. A closing keyword (`close`, `fix`, `resolve`
+and their forms) in front of an issue that the PR does not fix closes that
+issue at the merge: "Not fixed: #1034" in the squash commit of #975 closed
+#1034. If the description has one, add a finding to the draft.
+
 Show it to the user. Post it only after the user approves the final text, as
 one review. Add a label only when the user says so.
 
