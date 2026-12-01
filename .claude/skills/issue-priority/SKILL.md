@@ -120,8 +120,11 @@ highest row applies:
 caller's setup, with a small and safe change (name it in the reason). These are
 not reasonable workarounds: a change to another protocol or transport, skipping
 a required authentication or TLS check, and a check of every returned row or
-value. When the only workaround is one of these, use the row "Broken, no
-workaround".
+value. When the only workaround for a failure is one of these, use the row
+"Broken, no workaround" in place of "Workaround exists". An issue that the row
+"Wrong data or security" fits stays in that row, also when its only workaround
+is one of these. Rate the impact Performance by its effect (the Performance
+parts of the rows above), not by its workaround.
 
 An issue that has the impact Security with no vulnerability (an authentication
 method that does not work or is missing) does not use the first row. Rate an
