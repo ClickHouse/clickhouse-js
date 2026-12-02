@@ -1,4 +1,4 @@
-# Generated from .claude/agents/formats-types-specialist.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/formats-types-specialist.md. Keep the two in sync.
 name = "formats-types-specialist"
 description = "Use for wrong values or changes to JSON, query parameters, RowBinary, or type parsing. Supply the input, schema, and affected code. Returns a diagnosis, review findings, or a tested fix."
 model = "gpt-6.1-sol"

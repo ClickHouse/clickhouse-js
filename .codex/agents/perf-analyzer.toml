@@ -1,4 +1,4 @@
-# Generated from .claude/agents/perf-analyzer.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/perf-analyzer.md. Keep the two in sync.
 name = "perf-analyzer"
 description = "Use to measure a client performance change or suspected regression. Supply the change, baseline, and workload. Returns timings, memory use, spread, and a verdict for each claim."
 model = "gpt-6.1-sol"

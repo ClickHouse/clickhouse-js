@@ -1,4 +1,4 @@
-# Generated from .claude/agents/behavior-prober.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/behavior-prober.md. Keep the two in sync.
 name = "behavior-prober"
 description = "Use after a client behavior change. Supply the diff and the public API to exercise. Returns live test results, short reproductions, and a verdict on merge readiness."
 model = "gpt-6.1-sol"

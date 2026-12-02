@@ -1,4 +1,4 @@
-# Generated from .claude/agents/security-reviewer.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/security-reviewer.md. Keep the two in sync.
 name = "security-reviewer"
 description = "Use for security review of query formatting, headers, auth, TLS, logging, parsers, compression, dependencies, workflows, or published files. Supply the diff. Returns reachable security and privacy findings with fixes. Read-only."
 model = "gpt-6-astra"

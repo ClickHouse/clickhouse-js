@@ -17,7 +17,7 @@ This root file holds repo-wide guidance. Folder-specific guidance lives in neste
 
 ## Expert subagents
 
-`.claude/agents/` holds expert subagents for Claude Code: reviewers, an implementer, a root-cause investigator, specialists for streams, formats, packaging and tests, and readers for npm packages and the ClickHouse server source. `.codex/agents/` holds the same agents for Codex. Edit only the `.claude/agents/*.md` files, then run `node scripts/sync-codex-agents.mjs` to regenerate the Codex files.
+`.claude/agents/` holds expert subagents for Claude Code: reviewers, an implementer, a root-cause investigator, specialists for streams, formats, packaging and tests, and readers for npm packages and the ClickHouse server source. `.codex/agents/` holds the same agents for Codex. When you edit an agent in `.claude/agents/`, update its copy in `.codex/agents/` too.
 
 ## Code intelligence (TypeScript LSP)
 

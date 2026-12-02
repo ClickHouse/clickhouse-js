@@ -1,4 +1,4 @@
-# Generated from .claude/agents/node-streams-specialist.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/node-streams-specialist.md. Keep the two in sync.
 name = "node-streams-specialist"
 description = "Use for Node stream, socket, compression, or cancellation changes and failures such as ECONNRESET. Supply the diff or failing event sequence. Returns review findings, a diagnosis, or a tested fix."
 model = "gpt-6-astra"

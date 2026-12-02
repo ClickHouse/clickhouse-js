@@ -1,4 +1,4 @@
-# Generated from .claude/agents/docs-drift-reviewer.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/docs-drift-reviewer.md. Keep the two in sync.
 name = "docs-drift-reviewer"
 description = "Use to check a clickhouse-js diff for stale user docs, examples, or shipped skills. Supply the diff and mode. Returns edits or report-only findings with exact files and sections."
 model = "gpt-6.1-sol"

@@ -1,4 +1,4 @@
-# Generated from .claude/agents/clickhouse-server-reader.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/clickhouse-server-reader.md. Keep the two in sync.
 name = "clickhouse-server-reader"
 description = "Use for questions about HTTP behavior, settings, or wire formats in ClickHouse server source. Supply the question and optional release. Returns a versioned answer with paths, symbols, and client-visible effects."
 model = "gpt-6-luna"

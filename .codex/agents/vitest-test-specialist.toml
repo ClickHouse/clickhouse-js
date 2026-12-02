@@ -1,4 +1,4 @@
-# Generated from .claude/agents/vitest-test-specialist.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/vitest-test-specialist.md. Keep the two in sync.
 name = "vitest-test-specialist"
 description = "Use to design or review ClickHouse JS tests or diagnose flaky CI. Supply the change or failing job. Returns tests, coverage findings, or a diagnosis with evidence. Edits test code only."
 model = "gpt-6.1-sol"

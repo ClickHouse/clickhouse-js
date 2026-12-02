@@ -1,4 +1,4 @@
-# Generated from .claude/agents/ts-implementer.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/ts-implementer.md. Keep the two in sync.
 name = "ts-implementer"
 description = "Use to implement or change code in the ClickHouse JS packages when the task needs landed, tested code. Hand off the requirement. Returns the change, changelog entries, and the validation output."
 model = "gpt-6.1-sol"

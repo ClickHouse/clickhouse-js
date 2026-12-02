@@ -1,4 +1,4 @@
-# Generated from .claude/agents/npm-package-reader.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/npm-package-reader.md. Keep the two in sync.
 name = "npm-package-reader"
 description = "Use for questions about an installed npm dependency or Node built-in. Supply the package, caller workspace, and question. Returns the loaded version, implementation evidence, and unresolved points."
 model = "gpt-6-luna"

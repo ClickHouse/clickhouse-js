@@ -1,4 +1,4 @@
-# Generated from .claude/agents/ts-reviewer.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/ts-reviewer.md. Keep the two in sync.
 name = "ts-reviewer"
 description = "Use to review a diff, branch, or commit in the ClickHouse JS packages. Hand off the range. Returns review-core findings with severity, evidence, and fixes, plus security, API, and docs assessments. Read-only."
 model = "gpt-6-astra"

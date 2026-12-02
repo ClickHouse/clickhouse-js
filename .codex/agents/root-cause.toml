@@ -1,4 +1,4 @@
-# Generated from .claude/agents/root-cause.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/root-cause.md. Keep the two in sync.
 name = "root-cause"
 description = "Use for a reported bug, regression, hang, leak, or wrong value in the ClickHouse JS clients. Hand off the report and repro. Returns the verified root cause and a fix recommendation."
 model = "gpt-6-astra"

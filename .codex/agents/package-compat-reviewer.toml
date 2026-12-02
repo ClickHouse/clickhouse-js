@@ -1,4 +1,4 @@
-# Generated from .claude/agents/package-compat-reviewer.md by scripts/sync-codex-agents.mjs. Do not edit.
+# Codex version of .claude/agents/package-compat-reviewer.md. Keep the two in sync.
 name = "package-compat-reviewer"
 description = "Use on a diff that changes exports, public types, signatures, package.json, tsconfig, build scripts, or dependencies, and before a release. Returns consumer-facing breaks with severity, affected consumer, and fix. Read-only."
 model = "gpt-6.1-sol"
