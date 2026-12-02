@@ -269,6 +269,9 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
           },
           "Query",
         );
+      // The caller can abort while reading the response, so the listener stays
+      // until the response stream is closed.
+      cleanupWhenClosed(stream, controllerCleanup);
       return {
         stream,
         summary,
@@ -277,6 +280,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         http_status_code,
       };
     } catch (err) {
+      controllerCleanup();
       controller.abort("Query HTTP request failed");
       this.logRequestError({
         op: "Query",
@@ -291,8 +295,6 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         },
       });
       throw err; // should be propagated to the user
-    } finally {
-      controllerCleanup();
     }
   }
 
@@ -601,6 +603,9 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
           },
           params.op,
         );
+      // The caller can abort while reading the response, so the listener stays
+      // until the response stream is closed.
+      cleanupWhenClosed(stream, controllerCleanup);
       return {
         stream,
         query_id,
@@ -609,6 +614,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         http_status_code,
       };
     } catch (err) {
+      controllerCleanup();
       controller.abort(`${params.op} HTTP request failed`);
       this.logRequestError({
         op: params.op,
@@ -622,8 +628,6 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         },
       });
       throw err; // should be propagated to the user
-    } finally {
-      controllerCleanup();
     }
   }
 
@@ -632,6 +636,15 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
     op: ConnOperation,
   ): Promise<RequestResult> {
     return this.socketPool.request(params, op);
+  }
+}
+
+/** Runs `cleanup` once the stream is closed (ended, errored or destroyed). */
+function cleanupWhenClosed(stream: Stream.Readable, cleanup: () => void) {
+  if (stream.closed || stream.destroyed) {
+    cleanup();
+  } else {
+    stream.once("close", cleanup);
   }
 }
 
