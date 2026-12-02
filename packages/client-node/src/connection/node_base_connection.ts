@@ -521,6 +521,14 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         cause: params.abort_signal?.reason,
       });
       err.name = "AbortError";
+      // The caller may not be reading the stream yet (`query()` and `exec()`
+      // resolve before the body is consumed). Without an `error` listener,
+      // the error emitted by `destroy()` would be an uncaught exception.
+      // The error is still stored on the stream, so a later `text()`,
+      // `json()` or iteration rejects with it.
+      stream.on("error", () => {
+        // intentionally ignored: see above
+      });
       stream.destroy(err);
     }
     function onAbort() {

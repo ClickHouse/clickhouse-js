@@ -54,6 +54,20 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
     return { url: `http://127.0.0.1:${port}`, responseClosed };
   }
 
+  // The `ResultSet` keeps the response stream in a private field.
+  function responseStreamOf(rs: { close(): void }): Stream.Readable {
+    return (rs as unknown as { _stream: Stream.Readable })._stream;
+  }
+
+  // Wait until the (finite, unread) response body is in the stream buffer,
+  // instead of sleeping for a fixed time.
+  async function waitForBuffered(stream: Stream.Readable) {
+    await vi.waitFor(() => expect(stream.readableLength).toBeGreaterThan(0), {
+      timeout: 5000,
+      interval: 5,
+    });
+  }
+
   function spyOnAbortListeners(signal: AbortSignal) {
     const add = vi.spyOn(signal, "addEventListener");
     const remove = vi.spyOn(signal, "removeEventListener");
@@ -208,6 +222,54 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
     expect(listeners.added()).toBe(1);
     expect(listeners.removed()).toBe(1);
   });
+  it.each(["identity", "gzip"] as const)(
+    "does not crash the process when aborted while nobody reads the %s response",
+    async (encoding) => {
+      server = http.createServer((req, res) => {
+        req.resume();
+        req.on("end", () => {
+          res.writeHead(200, {
+            "Content-Type": "text/tab-separated-values",
+            ...(encoding === "gzip" ? { "Content-Encoding": "gzip" } : {}),
+          });
+          res.end(
+            encoding === "gzip" ? zlib.gzipSync("1\n2\n3\n") : "1\n2\n3\n",
+          );
+        });
+      });
+      const listening = server;
+      await new Promise<void>((resolve) =>
+        listening.listen(0, "127.0.0.1", resolve),
+      );
+      // SAFETY: listen() has completed above
+      const { port } = listening.address() as AddressInfo;
+      client = createClient({
+        url: `http://127.0.0.1:${port}`,
+        compression: { response: encoding === "gzip" },
+      });
+      const controller = new AbortController();
+      const rs = await client.query({
+        query: "SELECT 1",
+        format: "TabSeparated",
+        abort_signal: controller.signal,
+      });
+      const uncaught: unknown[] = [];
+      const onUncaught = (err: unknown) => uncaught.push(err);
+      process.on("uncaughtException", onUncaught);
+      try {
+        controller.abort();
+        // `destroy()` emits `error` on a later tick
+        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setImmediate(resolve));
+        expect(uncaught).toEqual([]);
+      } finally {
+        process.off("uncaughtException", onUncaught);
+      }
+      // the stored error is still delivered to a late consumer
+      await expect(rs.text()).rejects.toMatchObject({ name: "AbortError" });
+    },
+  );
+
   describe("response fully received but not consumed", () => {
     async function queryAndAbort() {
       const { url } = await startServer("finite");
@@ -219,7 +281,7 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
         abort_signal: controller.signal,
       });
       // let the whole response arrive and get buffered
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await waitForBuffered(responseStreamOf(rs));
       controller.abort();
       return rs;
     }
@@ -252,7 +314,7 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
         query: "SELECT 1 FORMAT JSONEachRow",
         abort_signal: controller.signal,
       });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await waitForBuffered(stream);
       controller.abort();
       const reading = (async () => {
         for await (const _chunk of stream) {
@@ -271,7 +333,7 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
         format: "TabSeparated",
         abort_signal: controller.signal,
       });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await waitForBuffered(responseStreamOf(rs));
       expect(await rs.text()).toBe("1\n2\n3\n");
     });
   });
