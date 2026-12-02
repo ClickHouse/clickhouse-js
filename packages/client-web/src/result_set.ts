@@ -21,7 +21,7 @@ import {
   RecordsJSONFormats,
   validateStreamFormat,
 } from "./common/index";
-import { getAsText } from "./utils";
+import { readAsText } from "./utils";
 import { createJSONEachRowErrorDetector } from "./common/utils/stream";
 
 const NEWLINE = 0x0a as const;
@@ -65,6 +65,9 @@ export class ResultSet<
 
   private readonly exceptionTag: string | undefined = undefined;
   private isAlreadyConsumed = false;
+  private cancelRead?: (reason: DOMException) => Promise<void>;
+  private closeReason?: DOMException;
+  private closePromise?: Promise<void>;
   private readonly jsonHandling: JSONHandling;
   private _stream: ReadableStream;
   private readonly format: Format;
@@ -111,7 +114,7 @@ export class ResultSet<
   async text(): Promise<string> {
     this.markAsConsumed();
     try {
-      const text = await getAsText(this._stream);
+      const text = await this.readText();
       // text.length is the UTF-16 code-unit count of the response body, not a
       // byte count.  We record it as `clickhouse.response.text_length` rather
       // than `span_bytes` (`clickhouse.response.decoded_bytes`) to avoid the
@@ -146,13 +149,16 @@ export class ResultSet<
       } catch (err) {
         this.finishSpan(err);
         throw err;
+      } finally {
+        reader.releaseLock();
       }
       return result as any;
     }
     // JSON, JSONObjectEachRow, etc.
     if (isNotStreamableJSONFamily(this.format as DataFormat)) {
+      this.markAsConsumed();
       try {
-        const text = await getAsText(this._stream);
+        const text = await this.readText();
         // Same as text(): record text.length (UTF-16 code-unit count) rather
         // than span_bytes to avoid the TextEncoder allocation.
         this.span_text_length = text.length;
@@ -202,9 +208,10 @@ export class ResultSet<
         },
       };
     };
+    let errorTransform: (reason: DOMException) => void;
     const transformerOptions: TransformerWithCancel<Uint8Array, Row[]> = {
-      start() {
-        //
+      start(controller) {
+        errorTransform = (reason) => controller.error(reason);
       },
       transform: (chunk: Uint8Array, controller) => {
         if (chunk === null) {
@@ -419,25 +426,43 @@ export class ResultSet<
     };
     const transform = new TransformStream(transformerOptions);
 
-    const pipeline = this._stream.pipeThrough(transform, {
-      preventClose: false,
-      preventAbort: false,
-      preventCancel: false,
-    });
-    return pipeline as any;
+    const piping = this._stream
+      .pipeTo(transform.writable)
+      .catch((err: unknown) => this.finishSpan(err))
+      .finally(() => {
+        this.cancelRead = undefined;
+      });
+    // Error the transform to release a write blocked by an idle reader.
+    this.cancelRead = (reason) => {
+      errorTransform(reason);
+      return piping;
+    };
+    return transform.readable as any;
   }
 
-  async close(): Promise<void> {
-    this.markAsConsumed();
-    try {
-      await this._stream.cancel();
-    } catch (err) {
-      // Cancelling rejects when the stream has already errored or is locked.
-      // The span still has to end exactly once, so finish it with that error.
-      this.finishSpan(err);
-      throw err;
+  close(): Promise<void> {
+    this.isAlreadyConsumed = true;
+    if (this.closePromise === undefined) {
+      const reason = new DOMException(
+        "The result set was closed.",
+        "AbortError",
+      );
+      this.closeReason = reason;
+      this.closePromise = Promise.resolve().then(async () => {
+        try {
+          if (this.cancelRead !== undefined) {
+            await this.cancelRead(reason);
+          } else {
+            await this._stream.cancel();
+          }
+          this.finishSpan();
+        } catch (err) {
+          // Disposal must not replace an error from reading the result.
+          this.finishSpan(err);
+        }
+      });
     }
-    this.finishSpan();
+    return this.closePromise;
   }
 
   /**
@@ -449,6 +474,21 @@ export class ResultSet<
    */
   async [Symbol.asyncDispose]() {
     await this.close();
+  }
+
+  private async readText(): Promise<string> {
+    const reader = this._stream.getReader();
+    this.cancelRead = (reason) => reader.cancel(reason);
+    try {
+      const text = await readAsText(reader);
+      if (this.closeReason !== undefined) {
+        throw this.closeReason;
+      }
+      return text;
+    } finally {
+      this.cancelRead = undefined;
+      reader.releaseLock();
+    }
   }
 
   private markAsConsumed() {
@@ -468,9 +508,14 @@ export class ResultSet<
    *  `clickhouse.response.text_length` when called from {@link text}, and
    *  `db.response.returned_rows` when rows were counted) and the error
    *  (if any) on the span, and end it. Safe to call multiple times - only
-   *  the first call wins. */
+   *  the first call wins. When a read is interrupted, close finishes the
+   *  span after cancellation settles. */
   private finishSpan(err?: unknown): void {
-    if (this.span === undefined || this.span_finished) {
+    if (
+      this.span === undefined ||
+      this.span_finished ||
+      (this.closeReason !== undefined && err === this.closeReason)
+    ) {
       return;
     }
     this.span_finished = true;

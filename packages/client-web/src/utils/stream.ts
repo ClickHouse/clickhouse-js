@@ -8,10 +8,20 @@ export function isStream(obj: any): obj is ReadableStream {
 }
 
 export async function getAsText(stream: ReadableStream): Promise<string> {
+  const reader = stream.getReader();
+  try {
+    return await readAsText(reader);
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function readAsText(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+): Promise<string> {
   let text = "";
 
   const textDecoder = new TextDecoder();
-  const reader = stream.getReader();
 
   while (true) {
     const { done, value } = await reader.read();
