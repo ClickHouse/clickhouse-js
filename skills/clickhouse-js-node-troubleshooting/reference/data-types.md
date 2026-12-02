@@ -2,9 +2,20 @@
 
 ## Large integers returned as strings
 
-> **Applies to:** all client versions. The default depends on the ClickHouse server: before `25.8` these types are strings, and since `25.8` they are numbers. The `output_format_json_quote_64bit_integers` ClickHouse setting is server-side and can be passed via `clickhouse_settings` in any client version.
+> **Applies to:** all client versions. For formats such as `JSONEachRow`, the default depends on the ClickHouse server: before `25.8` these types are strings, and since `25.8` they are numbers. The `output_format_json_quote_64bit_integers` ClickHouse setting is server-side and can be passed via `clickhouse_settings` in any client version.
 
-`UInt64`, `Int64`, `UInt128`, `Int128`, `UInt256`, `Int256` are serialized as **strings** in `JSON*` formats on ClickHouse servers before `25.8`. Since `25.8` they are serialized as **numbers** by default. Values above `Number.MAX_SAFE_INTEGER` lose precision when read as JavaScript numbers.
+`UInt64`, `Int64`, `UInt128`, `Int128`, `UInt256`, `Int256` default to **strings** in formats such as `JSONEachRow` before ClickHouse `25.8`, and to **numbers** since `25.8`. Formats such as `JSONStringsEachRow` and `JSONCompactStringsEachRow` return values as strings regardless. Values outside the JavaScript safe integer range may lose precision when read as numbers.
+
+To preserve large integers as strings in `JSONEachRow`, set `output_format_json_quote_64bit_integers: 1`:
+
+```js
+const resultSet = await client.query({
+  query: "SELECT toUInt64(9007199254740993) AS number",
+  format: "JSONEachRow",
+  clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
+});
+// await resultSet.json() returns [{ number: "9007199254740993" }]
+```
 
 To receive them as numbers on a server before `25.8` (use with caution — precision loss possible):
 

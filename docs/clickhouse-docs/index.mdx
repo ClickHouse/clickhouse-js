@@ -952,9 +952,9 @@ See [this example](https://github.com/ClickHouse/clickhouse-js/blob/main/example
 
 ### Integral types: Int64, Int128, Int256, UInt64, UInt128, UInt256 {#integral-types-int64-int128-int256-uint64-uint128-uint256}
 
-Though the server can accept it as a number, since ClickHouse 25.8 it is returned as a number in `JSON*` family output
-formats by default. Before 25.8 it was returned as a string. The max values for these types are bigger than
-`Number.MAX_SAFE_INTEGER`, so values above that limit lose precision when read as JavaScript numbers.
+In JSON output formats such as `JSONEachRow`, these types are returned as numbers by default since ClickHouse 25.8;
+before 25.8 they defaulted to strings. Formats such as `JSONStringsEachRow` and `JSONCompactStringsEachRow`
+return values as strings regardless. Values outside JavaScript’s safe integer range may lose precision when read as numbers.
 
 This behavior, however, can be modified
 with [`output_format_json_quote_64bit_integers` setting](/reference/settings/formats#output_format_json_quote_64bit_integers)
@@ -964,11 +964,12 @@ with [`output_format_json_quote_64bit_integers` setting](/reference/settings/for
 
 ```ts
 const resultSet = await client.query({
-  query: 'SELECT * from system.numbers LIMIT 1',
+  query: 'SELECT toUInt64(9007199254740993) AS number',
   format: 'JSONEachRow',
+  clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
 })
 
-expect(await resultSet.json()).toEqual([ { number: 0 } ])
+expect(await resultSet.json()).toEqual([ { number: '9007199254740993' } ])
 ```
 
 ```ts
@@ -1385,7 +1386,7 @@ With certificates _and_ a custom _HTTPS_ Agent, it is likely necessary to disabl
 
 - There are no data mappers for the result sets, so only language primitives are used. Certain data type mappers are planned with [RowBinary format support](https://github.com/ClickHouse/clickhouse-js/issues/216).
 - There are some [Decimal* and Date\* / DateTime\* data types caveats](/integrations/language-clients/js/index#datedate32-types-caveats).
-- When using JSON* family formats, Int64+ values are represented as numbers since ClickHouse 25.8 (as strings before 25.8). Their maximum values are larger than `Number.MAX_SAFE_INTEGER`, so large values lose precision. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
+- In formats such as `JSONEachRow`, Int64+ values default to numbers since ClickHouse 25.8 (strings before 25.8); `JSONStringsEachRow` and other `*Strings*` formats return strings. Values outside JavaScript’s safe integer range may lose precision. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
 
 ## Known limitations (web) {#known-limitations-web}
 
