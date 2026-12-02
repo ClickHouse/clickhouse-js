@@ -952,8 +952,9 @@ See [this example](https://github.com/ClickHouse/clickhouse-js/blob/main/example
 
 ### Integral types: Int64, Int128, Int256, UInt64, UInt128, UInt256 {#integral-types-int64-int128-int256-uint64-uint128-uint256}
 
-Though the server can accept it as a number, it is returned as a string in `JSON*` family output formats to avoid
-integer overflow as max values for these types are bigger than `Number.MAX_SAFE_INTEGER`.
+Though the server can accept it as a number, since ClickHouse 25.8 it is returned as a number in `JSON*` family output
+formats by default. Before 25.8 it was returned as a string. The max values for these types are bigger than
+`Number.MAX_SAFE_INTEGER`, so values above that limit lose precision when read as JavaScript numbers.
 
 This behavior, however, can be modified
 with [`output_format_json_quote_64bit_integers` setting](/reference/settings/formats#output_format_json_quote_64bit_integers)
@@ -967,7 +968,7 @@ const resultSet = await client.query({
   format: 'JSONEachRow',
 })
 
-expect(await resultSet.json()).toEqual([ { number: '0' } ])
+expect(await resultSet.json()).toEqual([ { number: 0 } ])
 ```
 
 ```ts
@@ -1384,7 +1385,7 @@ With certificates _and_ a custom _HTTPS_ Agent, it is likely necessary to disabl
 
 - There are no data mappers for the result sets, so only language primitives are used. Certain data type mappers are planned with [RowBinary format support](https://github.com/ClickHouse/clickhouse-js/issues/216).
 - There are some [Decimal* and Date\* / DateTime\* data types caveats](/integrations/language-clients/js/index#datedate32-types-caveats).
-- When using JSON* family formats, numbers larger than Int32 are represented as strings, as Int64+ types maximum values are larger than `Number.MAX_SAFE_INTEGER`. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
+- When using JSON* family formats, Int64+ values are represented as numbers since ClickHouse 25.8 (as strings before 25.8). Their maximum values are larger than `Number.MAX_SAFE_INTEGER`, so large values lose precision. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
 
 ## Known limitations (web) {#known-limitations-web}
 

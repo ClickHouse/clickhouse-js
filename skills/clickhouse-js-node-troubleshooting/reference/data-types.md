@@ -2,11 +2,11 @@
 
 ## Large integers returned as strings
 
-> **Applies to:** all versions. The `output_format_json_quote_64bit_integers` ClickHouse setting is server-side and can be passed via `clickhouse_settings` in any client version.
+> **Applies to:** all client versions. The default depends on the ClickHouse server: before `25.8` these types are strings, and since `25.8` they are numbers. The `output_format_json_quote_64bit_integers` ClickHouse setting is server-side and can be passed via `clickhouse_settings` in any client version.
 
-`UInt64`, `Int64`, `UInt128`, `Int128`, `UInt256`, `Int256` are serialized as **strings** in `JSON*` formats to prevent overflow (they exceed `Number.MAX_SAFE_INTEGER`).
+`UInt64`, `Int64`, `UInt128`, `Int128`, `UInt256`, `Int256` are serialized as **strings** in `JSON*` formats on ClickHouse servers before `25.8`. Since `25.8` they are serialized as **numbers** by default. Values above `Number.MAX_SAFE_INTEGER` lose precision when read as JavaScript numbers.
 
-To receive them as numbers (use with caution — precision loss possible):
+To receive them as numbers on a server before `25.8` (use with caution — precision loss possible):
 
 ```js
 const resultSet = await client.query({
