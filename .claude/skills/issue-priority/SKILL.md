@@ -122,9 +122,6 @@ Apply them in this order:
    the latest release shows the problem and the release before it does not.
    The tags are per package: `client-X.Y.Z` (Node.js client),
    `client-web-X.Y.Z`, `datatype-parser-vX.Y.Z`, `rowbinary-vX.Y.Z`.
-3. **Customer request in Linear.** The issue links (`linear.app`) a Linear
-   issue for a customer request: up one level, but never to `Urgent` (`High`
-   stays `High`).
 
 ## 5. Confidence
 
