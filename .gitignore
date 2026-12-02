@@ -17,3 +17,6 @@ __screenshots__/
 .vitest-attachments/
 # Local scratch files of agents and reviews (worktrees, drafts, probe scripts)
 .local/
+# ClickHouse server source checkout and its tag, read by the clickhouse-server-reader agent
+.server-src
+.server-ref

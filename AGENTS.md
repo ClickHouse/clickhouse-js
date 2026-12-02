@@ -15,6 +15,10 @@ This root file holds repo-wide guidance. Folder-specific guidance lives in neste
 - [`docs/AGENTS.md`](docs/AGENTS.md) — embedded troubleshooting / how-to pages.
 - [`tests/clickhouse-test-runner/AGENTS.md`](tests/clickhouse-test-runner/AGENTS.md) — the upstream SQL test harness and allowlist strategy.
 
+## Expert subagents
+
+`.claude/agents/` holds expert subagents for Claude Code: reviewers, an implementer, a root-cause investigator, specialists for streams, formats, packaging and tests, and readers for npm packages and the ClickHouse server source. `.codex/agents/` holds the same agents for Codex. When you edit an agent in `.claude/agents/`, update its copy in `.codex/agents/` too.
+
 ## Code intelligence (TypeScript LSP)
 
 The repository ships `typescript-language-server` as a root devDependency, so after `npm install` you can start a TypeScript language server with `npx typescript-language-server --stdio` from the repo root for precise go-to-definition, find-references, hover (signatures and JSDoc, including `@deprecated`), workspace symbol search, completions, and type diagnostics. Prefer it over text search when resolving symbols or usages across the `packages/*` workspaces. See [`.claude/skills/typescript-lsp/SKILL.md`](.claude/skills/typescript-lsp/SKILL.md) for verified capabilities and protocol notes.
