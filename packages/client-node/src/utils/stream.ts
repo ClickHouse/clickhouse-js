@@ -18,7 +18,8 @@ export async function getAsText(stream: Stream.Readable): Promise<string> {
   try {
     let text = "";
 
-    const textDecoder = new TextDecoder();
+    // A U+FEFF at the start of the response is data, not a byte order mark.
+    const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
     for await (const chunk of stream) {
       text += textDecoder.decode(chunk, { stream: true });
     }

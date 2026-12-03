@@ -78,6 +78,33 @@ describe("[Web] ResultSet", () => {
     expect(row.json()).toEqual({ foo: "bar" });
   });
 
+  it("should keep a U+FEFF at the start of each row", async () => {
+    const rs = new ResultSet(
+      new ReadableStream({
+        start(controller) {
+          // U+FEFF 'a' \n U+FEFF 'b' \n
+          controller.enqueue(
+            new Uint8Array([
+              0xef, 0xbb, 0xbf, 0x61, 0x0a, 0xef, 0xbb, 0xbf, 0x62, 0x0a,
+            ]),
+          );
+          controller.close();
+        },
+      }),
+      "TabSeparated",
+      guid(),
+    );
+
+    const rows: string[] = [];
+    const reader = rs.stream().getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      rows.push(...value.map((row) => row.text));
+    }
+    expect(rows).toEqual(["\ufeffa", "\ufeffb"]);
+  });
+
   it("closes the ResultSet when used with using statement", async ({
     skip,
   }) => {

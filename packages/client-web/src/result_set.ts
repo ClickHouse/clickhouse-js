@@ -192,7 +192,8 @@ export class ResultSet<
     const exceptionTag = this.exceptionTag;
     const jsonHandling = this.jsonHandling;
     const detectJSONError = createJSONEachRowErrorDetector(this.format);
-    const decoder = new TextDecoder("utf-8");
+    // A U+FEFF at the start of a row is data, not a byte order mark.
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     const toRow = (bytes: Uint8Array): Row => {
       const text = decoder.decode(bytes);
       return {

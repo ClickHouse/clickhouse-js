@@ -108,6 +108,20 @@ describe("[Web] SELECT streaming", () => {
       const rs = await rowsText(result.stream());
       expect(rs).toEqual(["0", "1", "2", "3", "4"]);
     });
+
+    it.each([
+      ["at the start of each row", "EFBBBFEFBBBF61", "\ufeff\ufeffa"],
+      ["inside a value", "61EFBBBF62", "a\ufeffb"],
+    ])("keeps a U+FEFF %s", async (_, hex, value) => {
+      const result = await client.query({
+        query: "SELECT unhex({hex: String}) AS s FROM numbers(2)",
+        format: "TabSeparated",
+        query_params: { hex },
+      });
+
+      const rs = await rowsText(result.stream());
+      expect(rs).toEqual([value, value]);
+    });
   });
 
   describe("json()", () => {
