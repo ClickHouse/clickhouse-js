@@ -642,10 +642,16 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
           },
           params.op,
         );
-      // The caller can abort while reading the response, so the listener stays
-      // until the response stream is closed.
-      attachResponse(stream);
-      cleanupWhenClosed(stream, controllerCleanup);
+      if (params.op === "Command") {
+        // The response of `command()` is drained internally right away and the
+        // caller never reads it, so the listener is not needed after the headers.
+        controllerCleanup();
+      } else {
+        // The caller can abort while reading the response, so the listener
+        // stays until the response stream is closed.
+        attachResponse(stream);
+        cleanupWhenClosed(stream, controllerCleanup);
+      }
       return {
         stream,
         query_id,
