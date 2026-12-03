@@ -10,6 +10,7 @@ import { createClient } from "../../src";
 // `abort_signal` must cancel the request while the caller reads the response
 // of `query()` or `exec()`, not only until the response headers arrive.
 describe("[Node.js] abort_signal after the response headers arrived", () => {
+  const FINITE_BODY = "1\n2\n3\n";
   let server: http.Server | undefined;
   let client: ClickHouseClient<Stream.Readable> | undefined;
 
@@ -25,7 +26,7 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
   });
 
   async function startServer(
-    mode: "endless" | "finite",
+    mode: "endless" | "finite" | "slow",
   ): Promise<{ url: string; responseClosed: Promise<void> }> {
     let onClosed!: () => void;
     const responseClosed = new Promise<void>((resolve) => (onClosed = resolve));
@@ -34,7 +35,13 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
       req.on("end", () => {
         res.writeHead(200, { "Content-Type": "text/tab-separated-values" });
         if (mode === "finite") {
-          res.end("1\n2\n3\n");
+          res.end(FINITE_BODY);
+          return;
+        }
+        if (mode === "slow") {
+          // the body ends only after the caller had time to abort
+          res.write("1\n");
+          setTimeout(() => res.end("2\n"), 1000);
           return;
         }
         const timer = setInterval(() => res.write("1\n".repeat(1000)), 5);
@@ -59,13 +66,17 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
     return (rs as unknown as { _stream: Stream.Readable })._stream;
   }
 
-  // Wait until the (finite, unread) response body is in the stream buffer,
-  // instead of sleeping for a fixed time.
+  // Wait until the whole (finite, unread) response body is in the stream
+  // buffer, instead of sleeping for a fixed time. A partial body must not be
+  // enough: the response could still be arriving when the abort happens.
   async function waitForBuffered(stream: Stream.Readable) {
-    await vi.waitFor(() => expect(stream.readableLength).toBeGreaterThan(0), {
-      timeout: 5000,
-      interval: 5,
-    });
+    await vi.waitFor(
+      () =>
+        expect(stream.readableLength).toBeGreaterThanOrEqual(
+          Buffer.byteLength(FINITE_BODY),
+        ),
+      { timeout: 5000, interval: 5 },
+    );
   }
 
   function spyOnAbortListeners(signal: AbortSignal) {
@@ -202,6 +213,24 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
     });
     expect(listeners.added()).toBe(1);
     await vi.waitFor(() => expect(listeners.removed()).toBe(1));
+  });
+
+  it("does not fail command() when aborted while its response is drained", async () => {
+    const { url } = await startServer("slow");
+    client = createClient({ url });
+    const controller = new AbortController();
+    const listeners = spyOnAbortListeners(controller.signal);
+    const command = client.command({
+      query: "SELECT 1",
+      abort_signal: controller.signal,
+    });
+    // the headers arrived: the listener is gone while the response is drained
+    // (it ends 1s later, so a listener that stays until then fails this wait)
+    await vi.waitFor(() => expect(listeners.removed()).toBe(1), {
+      timeout: 500,
+    });
+    controller.abort();
+    await expect(command).resolves.toBeDefined();
   });
 
   it("removes the abort listener when the request fails", async () => {
