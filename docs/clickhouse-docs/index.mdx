@@ -44,12 +44,11 @@ As soon as a Node.js version approaches End-Of-Life, the client drops support fo
 
 Current Node.js versions support:
 
-| Node.js version | Supported?  |
-|-----------------|-------------|
-| 24.x            | ✔           |
-| 22.x            | ✔           |
-| 20.x            | ✔           |
-| 18.x            | Best effort |
+| Node.js version | Supported? |
+|-----------------|------------|
+| 26.x            | ✔          |
+| 24.x            | ✔          |
+| 22.x            | ✔          |
 
 ## Environment requirements (web) {#environment-requirements-web}
 
@@ -304,6 +303,8 @@ You can consume the `ResultSet` by calling either `text` or `json` methods on `R
 You should start consuming the `ResultSet` as soon as possible, as it holds the response stream open and consequently keeps the underlying connection busy. The client doesn't buffer the incoming data to avoid potential excessive memory usage by the application.
 
 Alternatively, if it's too large to fit into memory at once, you can call the `stream` method, and process the data in the streaming mode. Each of the response chunks will be transformed into a relatively small arrays of rows instead (the size of this array depends on the size of a particular chunk the client receives from the server, as it may vary, and the size of an individual row), one chunk at a time.
+
+For `JSONEachRow` and `JSONStringsEachRow`, `stream()` and `json()` detect an in-band `{"exception": "..."}` error row. This can occur when `http_write_exception_in_output_format` is enabled. Recognized messages produce a `ClickHouseError` with the server code and message. Other messages also cause the result to fail. ClickHouse writes a space after the colon in an error envelope and omits it in data rows. This lets the client preserve a real column named `exception` and still detect a later server error. Compact JSON row formats do not have this distinction. With those formats, set `http_write_exception_in_output_format: false` to avoid this ambiguity. ClickHouse 25.11 and later then use tagged error blocks.
 
 Please refer to the list of the [supported data formats](/integrations/language-clients/js/index#supported-data-formats) to determine what the best format is for streaming in your case. For example, if you want to stream JSON objects, you could choose [JSONEachRow](/reference/formats/JSON/JSONEachRow), and each row will be parsed as a JS object, or, perhaps, a more compact [JSONCompactColumns](/reference/formats/JSON/JSONCompactColumns) format that will result in each row being a compact array of values. See also: [streaming files](/integrations/language-clients/js/index#streaming-files-nodejs-only).
 
