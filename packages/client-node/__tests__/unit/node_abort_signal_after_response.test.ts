@@ -340,10 +340,12 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
 
   it("does not touch the timeout of another request that reuses the socket of an unread compressed response", async () => {
     let requests = 0;
+    const sockets: unknown[] = [];
     server = http.createServer((req, res) => {
       req.resume();
       req.on("end", () => {
         requests++;
+        sockets.push(req.socket);
         if (requests > 1) {
           // the second request never gets a response
           return;
@@ -375,15 +377,15 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
       format: "TabSeparated",
       abort_signal: controller.signal,
     });
-    // the first response is complete and its socket is back in the pool
-    await new Promise((resolve) => setTimeout(resolve, 100));
-
     const second = client.query({ query: "SELECT 2", format: "TabSeparated" });
     const secondResult = second.then(
       () => "resolved",
       (err: Error) => err.message,
     );
     await vi.waitFor(() => expect(requests).toBe(2));
+    // with a single open connection the second request can only be sent once
+    // the first response released its socket, so no wall-clock wait is needed
+    expect(sockets[1]).toBe(sockets[0]);
 
     // aborting the unread first result must not reset the second request's timeout
     controller.abort();
