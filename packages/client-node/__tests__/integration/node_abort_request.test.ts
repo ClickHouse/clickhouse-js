@@ -43,11 +43,13 @@ describe("[Node.js] abort request", () => {
       })
       .then(async (rows) => {
         const stream = rows.stream();
-        for await (const chunk of stream) {
-          const [[number]] = chunk.json();
-          // abort when reach number 3
-          if (number === "3") {
-            controller.abort();
+        for await (const rows of stream) {
+          for (const row of rows) {
+            const [number] = row.json<[string]>();
+            // abort when reach number 3
+            if (number === "3") {
+              controller.abort();
+            }
           }
         }
       });

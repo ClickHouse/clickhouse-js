@@ -100,7 +100,9 @@ function decompress(
     decompressor.flush(() => decompressor.destroy(err));
   });
   decompressor.on("error", (err) => {
-    if (log_level <= ClickHouseLogLevel.ERROR) {
+    // An `AbortError` is the caller's `abort_signal` stopping the response,
+    // not a decompression failure.
+    if (err.name !== "AbortError" && log_level <= ClickHouseLogLevel.ERROR) {
       log_writer.error({
         message: "An error occurred while decompressing the response",
         err,
