@@ -3,7 +3,12 @@ import * as http from "http";
 import * as zlib from "zlib";
 import type { AddressInfo } from "net";
 import type Stream from "stream";
-import type { ClickHouseClient } from "@clickhouse/client-common";
+import type {
+  ClickHouseClient,
+  ErrorLogParams,
+  Logger,
+  LogParams,
+} from "@clickhouse/client-common";
 import { ClickHouseLogLevel } from "@clickhouse/client-common";
 import { createClient } from "../../src";
 
@@ -298,6 +303,49 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
       await expect(rs.text()).rejects.toMatchObject({ name: "AbortError" });
     },
   );
+
+  it("does not log an abort of a compressed response as a decompression error", async () => {
+    const logged: string[] = [];
+    class CapturingLogger implements Logger {
+      trace(_params: LogParams): void {}
+      debug(_params: LogParams): void {}
+      info(_params: LogParams): void {}
+      warn(_params: LogParams): void {}
+      error({ message }: ErrorLogParams): void {
+        logged.push(message);
+      }
+    }
+    server = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        res.writeHead(200, {
+          "Content-Type": "text/tab-separated-values",
+          "Content-Encoding": "gzip",
+        });
+        res.end(zlib.gzipSync(FINITE_BODY));
+      });
+    });
+    const listening = server;
+    await new Promise<void>((resolve) =>
+      listening.listen(0, "127.0.0.1", resolve),
+    );
+    // SAFETY: listen() has completed above
+    const { port } = listening.address() as AddressInfo;
+    client = createClient({
+      url: `http://127.0.0.1:${port}`,
+      compression: { response: true },
+      log: { LoggerClass: CapturingLogger, level: ClickHouseLogLevel.ERROR },
+    });
+    const controller = new AbortController();
+    const rs = await client.query({
+      query: "SELECT 1",
+      format: "TabSeparated",
+      abort_signal: controller.signal,
+    });
+    controller.abort();
+    await expect(rs.text()).rejects.toMatchObject({ name: "AbortError" });
+    expect(logged).toEqual([]);
+  });
 
   describe("response fully received but not consumed", () => {
     async function queryAndAbort() {
