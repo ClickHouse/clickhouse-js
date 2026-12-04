@@ -68,6 +68,9 @@ describe("[Node.js] abort_signal after the response headers arrived", () => {
 
   // The `ResultSet` keeps the response stream in a private field.
   function responseStreamOf(rs: { close(): void }): Stream.Readable {
+    // SAFETY: `rs` is a Node.js `ResultSet`, whose constructor stores the
+    // response stream in `_stream`; the test reads it only to wait for the
+    // buffered body.
     return (rs as unknown as { _stream: Stream.Readable })._stream;
   }
 
