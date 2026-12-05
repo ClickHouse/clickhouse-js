@@ -167,9 +167,17 @@ function dataTypeReader(node: Node): Reader<unknown> {
     case "FixedString":
       return readFixedString(literalInt(requireArg(node, 0)));
     case "DateTime":
-    case "DateTime32":
+      // `DateTime(P [, 'tz'])` with P > 0 is `DateTime64(P [, 'tz'])` on the
+      // server (8 bytes); `DateTime(0)` stays `DateTime`.
+      if (scaleArg(node) > 0) return readDateTime64(scaleArg(node));
       // An optional timezone argument is metadata; the value wire is the same.
       return readDateTime;
+    case "DateTime32":
+      return readDateTime;
+    case "Time":
+      // Likewise `Time(P)` with P > 0 is `Time64(P)`; `Time(0)` stays `Time`.
+      if (scaleArg(node) > 0) return readTime64(scaleArg(node));
+      return readTime;
     case "DateTime64":
       // DateTime64(P [, 'tz']); default precision 3 if somehow omitted.
       return readDateTime64(
@@ -291,7 +299,6 @@ const NULLARY: Record<string, Reader<unknown>> = {
   IPv6: readIPv6,
   Date: readDate,
   Date32: readDate32,
-  Time: readTime,
   Nothing: readNothing,
   // Geo types.
   Point: readPoint,
@@ -305,6 +312,22 @@ const NULLARY: Record<string, Reader<unknown>> = {
   JSON: readJSON,
   Dynamic: readDynamic,
 };
+
+/**
+ * The precision of `DateTime(P [, 'tz'])` / `Time(P)`: the first argument when
+ * it is a numeric literal, else 0 (no argument, or only a timezone).
+ */
+function scaleArg(node: Node): number {
+  const first = node.arguments[0];
+  if (
+    first === undefined ||
+    first.kind !== NodeKind.Literal ||
+    first.value_type === "String"
+  ) {
+    return 0;
+  }
+  return literalInt(first);
+}
 
 /** Argument accessor that fails loudly instead of returning `undefined`. */
 function requireArg(node: Node, index: number): Node {
