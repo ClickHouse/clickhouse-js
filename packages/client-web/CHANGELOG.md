@@ -3,7 +3,7 @@
 ## Migration Notes
 
 - `ClickHouseError.message` no longer ends with the whitespace before the error type (`Table x already exists.` instead of `Table x already exists. `). `code` and `type` do not change. If your code compares the exact message text, update it. ([#1181])
-- `ResultSet.text()` now keeps a U+FEFF at the start of the response, and `ResultSet.stream()` keeps a U+FEFF at the start of each row (see Bug fixes). ClickHouse does not write a byte order mark, so this character is always data. But when a query reads a stored file that starts with a UTF-8 byte order mark, for example with `file()`, `url()` or `s3()` and the input format `RawBLOB` or `LineAsString`, the server returns the byte order mark as data. Before, `text()` and `stream()` removed it. Now they return it. If your code must not get it, remove it yourself, for example with `text.replace(/^\uFEFF/, '')`. ([#1241])
+- `ResultSet.text()` now keeps a U+FEFF at the start of the response, and `ResultSet.stream()` keeps a U+FEFF at the start of each row (see Bug fixes). By default, ClickHouse does not write a byte order mark. But the response can start with one when a format setting writes it, for example `format_custom_result_before_delimiter` of `CustomSeparated`, or when a query reads a stored file that starts with a UTF-8 byte order mark, for example with `file()`, `url()` or `s3()` and the input format `RawBLOB` or `LineAsString`. Before, `text()` and `stream()` removed it. Now they return it. If your code must not get it, remove it yourself, for example with `text.replace(/^\uFEFF/, '')`. `ResultSet.json()` and `Row.json()` still ignore it. ([#1241])
 
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
 [#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241

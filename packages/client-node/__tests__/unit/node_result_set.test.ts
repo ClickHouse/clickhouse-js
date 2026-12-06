@@ -124,6 +124,31 @@ describe("[Node.js] ResultSet", () => {
     expect(row.json()).toEqual({ foo: "bar" });
   });
 
+  // A proxy can add a byte order mark in front of a JSON response.
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+
+  it("should ignore a U+FEFF at the start of a JSON document in json()", async () => {
+    const rs = makeResultSet(
+      Readable.from([Buffer.concat([bom, Buffer.from('{"data":[{"n":7}]}')])]),
+      "JSON",
+    );
+    expect(await rs.json()).toEqual({ data: [{ n: 7 }] });
+  });
+
+  it("should ignore a U+FEFF at the start of a row in json() and Row.json()", async () => {
+    const body = () =>
+      Readable.from([Buffer.concat([bom, Buffer.from('{"n":7}\n')])]);
+    expect(await makeResultSet(body()).json()).toEqual([{ n: 7 }]);
+
+    const allRows: Row[] = [];
+    for await (const rows of makeResultSet(body()).stream()) {
+      allRows.push(...rows);
+    }
+    expect(allRows.length).toEqual(1);
+    expect(allRows[0].text).toEqual('\ufeff{"n":7}');
+    expect(allRows[0].json()).toEqual({ n: 7 });
+  });
+
   describe.skip("unhandled exceptions with streamable JSON formats", () => {
     const logAndQuit = (err: Error | unknown, prefix: string) => {
       console.error(prefix, err);

@@ -105,6 +105,41 @@ describe("[Web] ResultSet", () => {
     expect(rows).toEqual(["\ufeffa", "\ufeffb"]);
   });
 
+  // A proxy can add a byte order mark in front of a JSON response.
+  const withBOM = (text: string) =>
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array([0xef, 0xbb, 0xbf]));
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+    });
+
+  it("should ignore a U+FEFF at the start of a JSON document in json()", async () => {
+    const rs = new ResultSet(withBOM('{"data":[{"n":7}]}'), "JSON", guid());
+    expect(await rs.json()).toEqual({ data: [{ n: 7 }] });
+  });
+
+  it("should ignore a U+FEFF at the start of a row in json() and Row.json()", async () => {
+    const body = () => withBOM('{"n":7}\n');
+    expect(await new ResultSet(body(), "JSONEachRow", guid()).json()).toEqual([
+      { n: 7 },
+    ]);
+
+    const allRows: Row[] = [];
+    const reader = new ResultSet(body(), "JSONEachRow", guid())
+      .stream()
+      .getReader();
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      allRows.push(...value);
+    }
+    expect(allRows.length).toEqual(1);
+    expect(allRows[0].text).toEqual('\ufeff{"n":7}');
+    expect(allRows[0].json()).toEqual({ n: 7 });
+  });
+
   it("closes the ResultSet when used with using statement", async ({
     skip,
   }) => {

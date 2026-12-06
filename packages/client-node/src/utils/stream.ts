@@ -18,7 +18,7 @@ export async function getAsText(stream: Stream.Readable): Promise<string> {
   try {
     let text = "";
 
-    // A U+FEFF at the start of the response is data, not a byte order mark.
+    // Keep a U+FEFF at the start of the response: the server sent it.
     const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
     for await (const chunk of stream) {
       text += textDecoder.decode(chunk, { stream: true });
@@ -138,4 +138,14 @@ export function mapStream(
       callback(null, lastBatch.length > 0 ? Buffer.from(lastBatch) : undefined);
     },
   });
+}
+
+/**
+ * Removes one U+FEFF at the start of a JSON text before it is parsed. A JSON
+ * text cannot start with U+FEFF, and ClickHouse writes none before JSON, but a
+ * proxy can add a byte order mark (RFC 8259, section 8.1: a parser may ignore
+ * it). `text()` and `Row.text` keep the U+FEFF.
+ */
+export function withoutLeadingBOM(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
