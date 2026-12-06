@@ -364,6 +364,14 @@ hints are ported from the harness of clickhouse-connect.
 - **Settings and parameters.** The server settings of the command line go
   with each request, as `clickhouse-client` sends them; a `SET` of the same
   setting in the test removes it, because the session then has the value.
+  The shim sends `log_comment` and the settings of `SERVER_SETTINGS` in
+  [`src/settings.ts`](src/settings.ts), for example `async_insert` and
+  `enable_parallel_replicas`, which `tests/clickhouse-test` sets to 0 for the
+  tags `no-async-insert` and `no-parallel-replicas`. It does not send the
+  other settings of the command line. As in `clickhouse-client`, a setting
+  takes the next argument as its value only when that argument does not start
+  with `-`, or when it is a negative number. Thus a switch such as
+  `--allow_repeated_settings` does not take the option after it.
   `--param_<name>=<value>` gives a query parameter to each statement that has
   a `{<name>:<type>}` placeholder.
 - **Output.** The shim sends the format of the backend as `default_format`

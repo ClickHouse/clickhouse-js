@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { ClickHouseClient } from "@clickhouse/client-common";
 import { createTestClient, getTestDatabaseName } from "../utils";
 import { randomUUID } from "@test/utils/guid";
+import { isCloudTestEnv } from "@test/utils/test_env";
 
 describe("ClickHouse server errors parsing", () => {
   let client: ClickHouseClient;
@@ -135,7 +136,13 @@ describe("ClickHouse server errors parsing", () => {
       });
     });
 
-    // The server sends no stack trace when the message has `Stack trace` text.
+    // With the `stacktrace` setting, the server sends no stack trace when the
+    // message has `Stack trace` text, and it keeps the full message.
+    // ClickHouse Cloud does not use this setting over HTTP (as a server with
+    // `enable_http_stacktrace` set to `false`). Without the setting, the
+    // server cuts the message at the `Stack trace` text and adds a `.`.
+    const messageCutAtStackTrace = /^x \(ABC\),\.$/;
+
     it("gives the real type with the stacktrace setting", async () => {
       await expect(
         client.query({
@@ -144,7 +151,9 @@ describe("ClickHouse server errors parsing", () => {
         }),
       ).rejects.toMatchObject({
         message: expect.stringMatching(
-          /^x \(ABC\), Stack trace \(y\): while executing .*\.$/,
+          isCloudTestEnv()
+            ? messageCutAtStackTrace
+            : /^x \(ABC\), Stack trace \(y\): while executing .*\.$/,
         ),
         code: "395",
         type: "FUNCTION_THROW_IF_VALUE_IS_NON_ZERO",
@@ -160,7 +169,9 @@ describe("ClickHouse server errors parsing", () => {
         }),
       ).rejects.toMatchObject({
         message: expect.stringMatching(
-          /^x \(ABC\), Stack trace \(when .* z: while executing .*\.$/,
+          isCloudTestEnv()
+            ? messageCutAtStackTrace
+            : /^x \(ABC\), Stack trace \(when .* z: while executing .*\.$/,
         ),
         code: "395",
         type: "FUNCTION_THROW_IF_VALUE_IS_NON_ZERO",
