@@ -140,7 +140,8 @@ export function astToReader(node: Node): Reader<unknown> {
  * wrappers/composites that recurse through {@link astToReader}.
  */
 function dataTypeReader(node: Node): Reader<unknown> {
-  switch (node.name) {
+  const name = CANONICAL_NAMES.get(node.name.toLowerCase()) ?? node.name;
+  switch (name) {
     // --- wrappers & composites (recurse into argument types) ---
     case "Nullable":
       return readNullable(astToReader(requireArg(node, 0)));
@@ -198,8 +199,8 @@ function dataTypeReader(node: Node): Reader<unknown> {
     default: {
       // Interval<Unit> (IntervalSecond, IntervalDay, …): all decode to the
       // signed Int64 count; the unit lives in the type name, not the wire.
-      if (node.name.startsWith("Interval")) return readInterval;
-      const leaf = NULLARY[node.name];
+      if (name.startsWith("Interval")) return readInterval;
+      const leaf = NULLARY[name];
       if (leaf !== undefined) return leaf;
       throw new RowBinaryTypeError(`unsupported RowBinary type: ${node.name}`);
     }
@@ -326,3 +327,111 @@ function literalInt(node: Node): number {
   }
   return Number(node.value);
 }
+
+/**
+ * Type names the server matches case-insensitively (`system.data_type_families`,
+ * `case_insensitive = 1`) -> their canonical spelling. Other families
+ * (`Int64`, `Nullable`, `Array`, ...) are case-sensitive and stay exact.
+ */
+const CASE_INSENSITIVE_NAMES = [
+  "Bool",
+  "Date",
+  "Date32",
+  "DateTime",
+  "DateTime32",
+  "DateTime64",
+  "Decimal",
+  "Decimal32",
+  "Decimal64",
+  "Decimal128",
+  "Decimal256",
+  "Time",
+  "Time64",
+] as const;
+
+/**
+ * Type aliases (`system.data_type_families.alias_to`), matched case-insensitively
+ * like the server does -> the canonical type they resolve to.
+ */
+const TYPE_ALIASES: Record<string, string> = {
+  bool: "Bool",
+  boolean: "Bool",
+  TIMESTAMP: "DateTime",
+  DEC: "Decimal",
+  FIXED: "Decimal",
+  NUMERIC: "Decimal",
+  BINARY: "FixedString",
+  FLOAT: "Float32",
+  REAL: "Float32",
+  SINGLE: "Float32",
+  DOUBLE: "Float64",
+  "DOUBLE PRECISION": "Float64",
+  GEOMETRY: "Geometry",
+  INET4: "IPv4",
+  INET6: "IPv6",
+  SMALLINT: "Int16",
+  "SMALLINT SIGNED": "Int16",
+  INT: "Int32",
+  "INT SIGNED": "Int32",
+  INTEGER: "Int32",
+  "INTEGER SIGNED": "Int32",
+  MEDIUMINT: "Int32",
+  "MEDIUMINT SIGNED": "Int32",
+  BIGINT: "Int64",
+  "BIGINT SIGNED": "Int64",
+  SIGNED: "Int64",
+  BYTE: "Int8",
+  INT1: "Int8",
+  "INT1 SIGNED": "Int8",
+  TINYINT: "Int8",
+  "TINYINT SIGNED": "Int8",
+  "BINARY LARGE OBJECT": "String",
+  "BINARY VARYING": "String",
+  BLOB: "String",
+  BYTEA: "String",
+  CHAR: "String",
+  "CHAR LARGE OBJECT": "String",
+  "CHAR VARYING": "String",
+  CHARACTER: "String",
+  "CHARACTER LARGE OBJECT": "String",
+  "CHARACTER VARYING": "String",
+  CLOB: "String",
+  LONGBLOB: "String",
+  LONGTEXT: "String",
+  MEDIUMBLOB: "String",
+  MEDIUMTEXT: "String",
+  "NATIONAL CHAR": "String",
+  "NATIONAL CHAR VARYING": "String",
+  "NATIONAL CHARACTER": "String",
+  "NATIONAL CHARACTER LARGE OBJECT": "String",
+  "NATIONAL CHARACTER VARYING": "String",
+  NCHAR: "String",
+  "NCHAR LARGE OBJECT": "String",
+  "NCHAR VARYING": "String",
+  NVARCHAR: "String",
+  TEXT: "String",
+  TINYBLOB: "String",
+  TINYTEXT: "String",
+  VARBINARY: "String",
+  VARCHAR: "String",
+  VARCHAR2: "String",
+  "SMALLINT UNSIGNED": "UInt16",
+  YEAR: "UInt16",
+  "INT UNSIGNED": "UInt32",
+  "INTEGER UNSIGNED": "UInt32",
+  "MEDIUMINT UNSIGNED": "UInt32",
+  "BIGINT UNSIGNED": "UInt64",
+  BIT: "UInt64",
+  SET: "UInt64",
+  UNSIGNED: "UInt64",
+  "INT1 UNSIGNED": "UInt8",
+  "TINYINT UNSIGNED": "UInt8",
+};
+
+const CANONICAL_NAMES: ReadonlyMap<string, string> = new Map([
+  ...CASE_INSENSITIVE_NAMES.map((n): [string, string] => [n.toLowerCase(), n]),
+  ...Object.entries(TYPE_ALIASES).map(([alias, target]): [string, string] => [
+    alias.toLowerCase(),
+    target,
+  ]),
+]);
