@@ -7,10 +7,20 @@ import Zlib from "zlib";
 type DecompressResponseResult =
   { response: Stream.Readable } | { error: Error };
 
+/** The result of {@link zstdReportsTruncation} on this runtime, after the
+ *  first zstd response. */
+let runtime_zstd_reports_truncation: boolean | undefined;
+
+/**
+ * @param zstd_reports_truncation Whether the zstd decompressor of the runtime
+ * fails on an incomplete frame. When not set, {@link zstdReportsTruncation}
+ * gives it.
+ */
 export function decompressResponse(
   response: Http.IncomingMessage,
   log_writer: LogWriter,
   log_level: ClickHouseLogLevel,
+  zstd_reports_truncation?: boolean,
 ): DecompressResponseResult {
   const encoding = response.headers["content-encoding"];
 
@@ -51,7 +61,10 @@ export function decompressResponse(
         Zlib.createZstdDecompress(),
         log_writer,
         log_level,
-        new ZstdFrames(),
+        (zstd_reports_truncation ??
+          (runtime_zstd_reports_truncation ??= zstdReportsTruncation()))
+          ? undefined
+          : new ZstdFrames(),
       ),
     };
   }
@@ -138,6 +151,29 @@ function decompress(
   return decompressor;
 }
 
+/**
+ * Returns true when the zstd decompressor of this runtime fails on an
+ * incomplete frame. The zstd decompressor of Node.js 22, of Node.js 24 before
+ * 24.20.0 and of Node.js 26 before 26.6.0 ends with no error and gives a
+ * partial result (https://github.com/nodejs/node/issues/64592, fixed in
+ * https://github.com/nodejs/node/pull/64593). The check tests the behavior,
+ * not the version.
+ */
+export function zstdReportsTruncation(): boolean {
+  try {
+    // The frame of "hello" (a raw block of 5 bytes), without its last byte.
+    Zlib.zstdDecompressSync(
+      Buffer.from([
+        0x28, 0xb5, 0x2f, 0xfd, 0x20, 0x05, 0x29, 0x00, 0x00, 0x68, 0x65, 0x6c,
+        0x6c,
+      ]),
+    );
+    return false;
+  } catch (err) {
+    return err instanceof Error && "code" in err && err.code === "Z_BUF_ERROR";
+  }
+}
+
 const ZSTD_FIELD_SIZES = {
   magic_number: 4,
   frame_header_descriptor: 1,
@@ -147,9 +183,8 @@ const ZSTD_FIELD_SIZES = {
 
 /**
  * Follows the zstd frames of a response (RFC 8878, section 3.1), to find a
- * response that ends in the middle of a frame. On Node.js 22, the zstd
- * decompressor ends with no error on an incomplete frame
- * (https://github.com/nodejs/node/issues/64592), and gives a partial result.
+ * response that ends in the middle of a frame, when the zstd decompressor of
+ * the runtime does not report it (see {@link zstdReportsTruncation}).
  * It reads only the fields that give the sizes of the frame parts, and skips
  * the other bytes. The decompressor validates the data.
  */
@@ -163,8 +198,12 @@ class ZstdFrames {
   /** The number of bytes to skip before `field`. */
   private skip = 0;
   private checksum = false;
+  /** An empty body is not a frame. The server sends no `Content-Encoding`
+   *  for an empty response. */
+  private empty = true;
 
   update(chunk: Buffer): void {
+    this.empty &&= chunk.length === 0;
     let pos = 0;
     while (pos < chunk.length && this.field !== undefined) {
       if (this.skip > 0) {
@@ -187,11 +226,15 @@ class ZstdFrames {
     }
   }
 
-  /** Returns true when the data ends at the end of a frame, or has no frame. */
+  /** Returns true when the data ends at the end of a frame, or is not zstd
+   *  frames. */
   isComplete(): boolean {
     return (
       this.field === undefined ||
-      (this.field === "magic_number" && this.length === 0 && this.skip === 0)
+      (!this.empty &&
+        this.field === "magic_number" &&
+        this.length === 0 &&
+        this.skip === 0)
     );
   }
 

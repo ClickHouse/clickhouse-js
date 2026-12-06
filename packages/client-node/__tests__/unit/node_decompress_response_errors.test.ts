@@ -3,6 +3,7 @@ import Http from "http";
 import type { AddressInfo } from "net";
 import Stream from "stream";
 import Zlib from "zlib";
+import { finished } from "stream/promises";
 import { setTimeout as sleep } from "timers/promises";
 import { ClickHouseLogLevel, LogWriter } from "@clickhouse/client-common";
 import { TestLogger } from "../../../client-common/__tests__/utils/test_logger";
@@ -10,6 +11,7 @@ import { ClickHouseError, ResultSet } from "../../src";
 import {
   decompressResponse,
   isDecompressionError,
+  zstdReportsTruncation,
 } from "../../src/connection/compression";
 import { createSimpleNodeTestClient } from "../utils/simple_node_client";
 
@@ -51,6 +53,7 @@ function response(codec: string, bytes: Buffer) {
 function decompress(
   res: Stream.Readable,
   log_level: ClickHouseLogLevel = ClickHouseLogLevel.ERROR,
+  zstd_reports_truncation?: boolean,
 ) {
   const logger = new TestLogger();
   const errorSpy = vi.spyOn(logger, "error");
@@ -58,6 +61,7 @@ function decompress(
     res as Http.IncomingMessage,
     new LogWriter(logger, "test", log_level),
     log_level,
+    zstd_reports_truncation,
   );
   if (isDecompressionError(result)) throw result.error;
   return { stream: result.response, errorSpy };
@@ -172,6 +176,7 @@ describe.each(Object.entries(compressors))(
       { missing: "the last byte", length: (n: number) => n - 1 },
       { missing: "the last 8 bytes", length: (n: number) => n - 8 },
       { missing: "half of the body", length: (n: number) => n >> 1 },
+      { missing: "the whole body", length: () => 0 },
     ])("fails when $missing is missing", async ({ length }) => {
       const compressed = compress(Buffer.from(text));
       const res = response(
@@ -228,7 +233,11 @@ describe.skipIf(!zstdSupported)(
       Zlib.zstdDecompressSync(Buffer.concat([frame(), frame()])).toString() ===
         rows + rows;
 
-    async function expectEndOfEachFrame(parts: Buffer[], content: string) {
+    async function expectEndOfEachFrame(
+      parts: Buffer[],
+      content: string,
+      zstd_reports_truncation: boolean | undefined,
+    ) {
       const body = Buffer.concat(parts);
       const frameEnds = new Set(
         parts.map((_, i) => Buffer.concat(parts.slice(0, i + 1)).length),
@@ -237,7 +246,8 @@ describe.skipIf(!zstdSupported)(
         const res = response("zstd", body.subarray(0, length));
         res.push(null);
         const result = await readAll(
-          decompress(res, ClickHouseLogLevel.OFF).stream,
+          decompress(res, ClickHouseLogLevel.OFF, zstd_reports_truncation)
+            .stream,
         );
         expect(content.startsWith(result.text), `length ${length}`).toBe(true);
         if (length === body.length) {
@@ -252,38 +262,113 @@ describe.skipIf(!zstdSupported)(
       }
     }
 
-    it.each([
+    // On Node.js 24 and later, the default is the check of the decompressor.
+    describe.each([
+      { path: "the frame check", zstd_reports_truncation: false },
       {
-        layout: "a frame with its content size",
-        frames: async () => [frame()],
-        content: rows,
+        path: "the default of this runtime",
+        zstd_reports_truncation: undefined,
       },
-      {
-        layout: "a frame of flushed blocks with a checksum",
-        frames: async () => [await flushedFrame([rows, "a".repeat(1000), "b"])],
-        content: rows + "a".repeat(1000) + "b",
-      },
-      {
-        layout: "a frame with a Dictionary_ID of 0",
-        // A single-segment frame header with a 4-byte Dictionary_ID of 0 (no
-        // dictionary), then a last raw block of 5 bytes.
-        frames: async () => [
-          Buffer.concat([
+    ])("with $path", ({ zstd_reports_truncation }) => {
+      // The server sends one frame for each response.
+      it.each([
+        {
+          layout: "a frame with its content size",
+          frames: async () => [frame()],
+          content: rows,
+        },
+        {
+          layout: "a frame of flushed blocks with a checksum",
+          frames: async () => [
+            await flushedFrame([rows, "a".repeat(1000), "b"]),
+          ],
+          content: rows + "a".repeat(1000) + "b",
+        },
+        {
+          layout: "a frame with a Dictionary_ID of 0",
+          // A single-segment frame header with a 4-byte Dictionary_ID of 0 (no
+          // dictionary), then a last raw block of 5 bytes.
+          frames: async () => [
+            Buffer.concat([
+              Buffer.from([
+                0x28, 0xb5, 0x2f, 0xfd, 0x23, 0, 0, 0, 0, 5, 0x29, 0, 0,
+              ]),
+              Buffer.from("hello"),
+            ]),
+          ],
+          content: "hello",
+        },
+      ])(
+        "ends with no error at the end of $layout, and fails for each other length",
+        async ({ frames, content }) => {
+          await expectEndOfEachFrame(
+            await frames(),
+            content,
+            zstd_reports_truncation,
+          );
+        },
+      );
+
+      it("gives the output of the complete blocks, then the error, when the response ends inside a block", async () => {
+        const first = rows.slice(0, 500);
+        const body = await flushedFrame([first, rows.slice(500)]);
+        // Without the checksum, the empty last block and the end of the second
+        // block.
+        const res = response("zstd", body.subarray(0, body.length - 8));
+        res.push(null);
+        const result = await readAll(
+          decompress(res, undefined, zstd_reports_truncation).stream,
+        );
+        expect(result.text).toBe(first);
+        expect(result.error).toMatchObject({ code: "Z_BUF_ERROR" });
+      });
+
+      it.each([
+        {
+          data: "data that is not zstd",
+          body: Buffer.from(rows),
+          code: "ZSTD_error_prefix_unknown",
+        },
+        {
+          data: "a block of the reserved type",
+          // A single-segment frame header, then a last block of type 3.
+          body: Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 5, 0x07, 0, 0]),
+          code: "ZSTD_error_corruption_detected",
+        },
+        {
+          data: "a frame with a dictionary ID",
+          // A single-segment frame header with a 4-byte Dictionary_ID, then a
+          // last raw block of 5 bytes.
+          body: Buffer.concat([
             Buffer.from([
-              0x28, 0xb5, 0x2f, 0xfd, 0x23, 0, 0, 0, 0, 5, 0x29, 0, 0,
+              0x28, 0xb5, 0x2f, 0xfd, 0x23, 1, 0, 0, 0, 5, 0x29, 0, 0,
             ]),
             Buffer.from("hello"),
           ]),
-        ],
-        content: "hello",
-      },
-    ])(
-      "ends with no error at the end of $layout, and fails for each other length",
-      async ({ frames, content }) => {
-        await expectEndOfEachFrame(await frames(), content);
-      },
-    );
+          code: "ZSTD_error_dictionary_wrong",
+        },
+      ])(
+        "gives the error of the decompressor for $data",
+        async ({ body, code }) => {
+          const res = response("zstd", body);
+          res.push(null);
+          const { stream, errorSpy } = decompress(
+            res,
+            undefined,
+            zstd_reports_truncation,
+          );
+          const result = await readAll(stream);
+          expect(result).toEqual({
+            text: "",
+            error: expect.objectContaining({ code }),
+          });
+          expect(errorSpy).toHaveBeenCalledTimes(1);
+        },
+      );
+    });
 
+    // Only with the frame check: the decompressor of Node.js 24 and later
+    // does not fail when the body ends in the magic number of a second frame.
     it.skipIf(!decodesAllFrames).each([
       {
         layout: "two frames",
@@ -296,74 +381,75 @@ describe.skipIf(!zstdSupported)(
         content: rows,
       },
     ])(
-      "ends with no error at the end of each frame of $layout, and fails for each other length",
+      "with the frame check, ends with no error at the end of each frame of $layout, and fails for each other length",
       async ({ frames, content }) => {
-        await expectEndOfEachFrame(await frames(), content);
-      },
-    );
-
-    it("gives the output of the complete blocks, then the error, when the response ends inside a block", async () => {
-      const first = rows.slice(0, 500);
-      const body = await flushedFrame([first, rows.slice(500)]);
-      // Without the checksum, the empty last block and the end of the second
-      // block.
-      const res = response("zstd", body.subarray(0, body.length - 8));
-      res.push(null);
-      const result = await readAll(decompress(res).stream);
-      expect(result.text).toBe(first);
-      expect(result.error).toMatchObject({ code: "Z_BUF_ERROR" });
-    });
-
-    it.each([
-      {
-        data: "data that is not zstd",
-        body: Buffer.from(rows),
-        code: "ZSTD_error_prefix_unknown",
-      },
-      {
-        data: "a block of the reserved type",
-        // A single-segment frame header, then a last block of type 3.
-        body: Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 5, 0x07, 0, 0]),
-        code: "ZSTD_error_corruption_detected",
-      },
-      {
-        data: "a frame with a dictionary ID",
-        // A single-segment frame header with a 4-byte Dictionary_ID, then a
-        // last raw block of 5 bytes.
-        body: Buffer.concat([
-          Buffer.from([
-            0x28, 0xb5, 0x2f, 0xfd, 0x23, 1, 0, 0, 0, 5, 0x29, 0, 0,
-          ]),
-          Buffer.from("hello"),
-        ]),
-        code: "ZSTD_error_dictionary_wrong",
-      },
-    ])(
-      "gives the error of the decompressor for $data",
-      async ({ body, code }) => {
-        const res = response("zstd", body);
-        res.push(null);
-        const { stream, errorSpy } = decompress(res);
-        const result = await readAll(stream);
-        expect(result).toEqual({
-          text: "",
-          error: expect.objectContaining({ code }),
-        });
-        expect(errorSpy).toHaveBeenCalledTimes(1);
+        await expectEndOfEachFrame(await frames(), content, false);
       },
     );
   },
 );
+
+describe.skipIf(!zstdSupported)("[Node.js] zstdReportsTruncation", () => {
+  it("agrees with the zstd decompressor of this runtime", async () => {
+    const body = Zlib.zstdCompressSync(Buffer.from(text));
+    const decompressor = Zlib.createZstdDecompress();
+    decompressor.end(body.subarray(0, body.length - 1));
+    const result = await readAll(decompressor);
+    expect(zstdReportsTruncation()).toBe(result.error !== undefined);
+  });
+
+  it.each([
+    {
+      expected: true,
+      decompressor: "fails with Z_BUF_ERROR",
+      decompress: () => {
+        throw Object.assign(new Error("unexpected end of file"), {
+          code: "Z_BUF_ERROR",
+        });
+      },
+    },
+    {
+      expected: false,
+      decompressor: "gives a partial result",
+      decompress: () => Buffer.from("hell"),
+    },
+    {
+      expected: false,
+      decompressor: "fails with another error",
+      decompress: () => {
+        throw Object.assign(new Error("Unknown frame descriptor"), {
+          code: "ZSTD_error_prefix_unknown",
+        });
+      },
+    },
+  ])(
+    "returns $expected when the decompressor $decompressor for an incomplete frame",
+    ({ expected, decompress }) => {
+      const spy = vi
+        .spyOn(Zlib, "zstdDecompressSync")
+        .mockImplementation(decompress);
+      try {
+        expect(zstdReportsTruncation()).toBe(expected);
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    },
+  );
+});
 
 describe.skipIf(!zstdSupported)(
   "[Node.js] query with a zstd response that has a Content-Length",
   () => {
     const rows = Array.from({ length: 1000 }, (_, n) => ({ n }));
 
-    async function query(missing: number) {
-      const body = Zlib.zstdCompressSync(
-        Buffer.from(rows.map((row) => JSON.stringify(row) + "\n").join("")),
-      );
+    async function respond<T>(
+      body: Buffer,
+      missing: number,
+      use: (
+        client: ReturnType<typeof createSimpleNodeTestClient>,
+      ) => Promise<T>,
+    ) {
       const server = Http.createServer((_req, res) => {
         const sent = body.subarray(0, body.length - missing);
         res.writeHead(200, {
@@ -381,15 +467,24 @@ describe.skipIf(!zstdSupported)(
         compression: { response: { codec: "zstd" } },
       });
       try {
+        return await use(client);
+      } finally {
+        await client.close();
+        server.close();
+      }
+    }
+
+    function query(missing: number) {
+      const body = Zlib.zstdCompressSync(
+        Buffer.from(rows.map((row) => JSON.stringify(row) + "\n").join("")),
+      );
+      return respond(body, missing, async (client) => {
         const rs = await client.query({
           query: "SELECT n FROM numbers(1000)",
           format: "JSONEachRow",
         });
         return await rs.json();
-      } finally {
-        await client.close();
-        server.close();
-      }
+      });
     }
 
     it("gives all rows when the body is complete", async () => {
@@ -402,5 +497,28 @@ describe.skipIf(!zstdSupported)(
         message: "unexpected end of file",
       });
     });
+
+    // With the frame check (Node.js 22), this consumer gets only the error.
+    it.skipIf(!zstdReportsTruncation())(
+      "gives the output to an exec() consumer that reads after the end of the response, then the error",
+      async () => {
+        const result = await respond(
+          Zlib.zstdCompressSync(Buffer.from(text), {
+            params: { [Zlib.constants.ZSTD_c_checksumFlag]: 1 },
+          }),
+          // The last byte of the checksum.
+          1,
+          async (client) => {
+            const { stream } = await client.exec({
+              query: "SELECT n FROM numbers(1000) FORMAT JSONEachRow",
+            });
+            await finished(stream, { readable: false }).catch(() => {});
+            return readAll(stream);
+          },
+        );
+        expect(result.text).toBe(text);
+        expect(result.error).toMatchObject({ code: "Z_BUF_ERROR" });
+      },
+    );
   },
 );
