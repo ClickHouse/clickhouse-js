@@ -78,8 +78,8 @@ export function decompressResponse(
  * server error, can still be in the buffer of `response` at that time, and
  * `Stream.pipeline` discards it.
  *
- * With `frames`, `decompressor` fails when `response` ends in the middle of a
- * zstd frame.
+ * With `frames`, `decompressor` also fails, after the output for the bytes
+ * that were received, when `response` ends in the middle of a zstd frame.
  */
 function decompress(
   response: Stream.Readable,
@@ -89,18 +89,22 @@ function decompress(
   frames?: ZstdFrames,
 ): Stream.Readable {
   if (frames !== undefined) {
-    // These listeners come before the ones of `pipe`: the check is done before
-    // `decompressor` gets the end of its input.
     response.on("data", (chunk: Buffer) => frames.update(chunk));
+    // `pipe` does not end `decompressor` (see below): this listener does.
     response.on("end", () => {
-      if (!frames.isComplete()) {
+      if (frames.isComplete()) {
+        decompressor.end();
+        return;
+      }
+      // The response is incomplete: flush the output, then fail.
+      decompressor.flush(() =>
         decompressor.destroy(
           Object.assign(new Error("unexpected end of file"), {
             errno: Zlib.constants.Z_BUF_ERROR,
             code: "Z_BUF_ERROR",
           }),
-        );
-      }
+        ),
+      );
     });
   }
   // `finished` also reports a response that is already destroyed, and a
@@ -130,7 +134,7 @@ function decompress(
   // Releases the socket when the consumer stops before the end, or when the
   // decompression fails.
   decompressor.on("close", () => response.destroy());
-  response.pipe(decompressor);
+  response.pipe(decompressor, { end: frames === undefined });
   return decompressor;
 }
 

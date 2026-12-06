@@ -194,76 +194,110 @@ describe.each(Object.entries(compressors))(
 describe.skipIf(!zstdSupported)(
   "[Node.js] decompressResponse (zstd) with each frame layout",
   () => {
-    const rows = Buffer.from(text.slice(0, 1000));
+    const rows = text.slice(0, 1000);
+    const frame = () => Zlib.zstdCompressSync(Buffer.from(rows));
 
-    /** Flushed blocks and a checksum, as the server sends them: compressed,
-     *  RLE and raw blocks, then an empty last block. */
-    async function flushedFrame() {
+    /** Flushed blocks and a checksum, as the server sends them: a block for
+     *  each part (compressed, RLE or raw), then an empty last block. */
+    async function flushedFrame(parts: string[]) {
       const compressor = Zlib.createZstdCompress({
         params: { [Zlib.constants.ZSTD_c_checksumFlag]: 1 },
       });
-      const parts: Buffer[] = [];
-      compressor.on("data", (part: Buffer) => parts.push(part));
+      const output: Buffer[] = [];
+      compressor.on("data", (part: Buffer) => output.push(part));
       const ended = new Promise((resolve) => compressor.on("end", resolve));
-      for (const bytes of [rows, Buffer.alloc(1000, "a"), Buffer.from("b")]) {
-        compressor.write(bytes);
+      for (const part of parts) {
+        compressor.write(part);
         await new Promise((resolve) =>
           compressor.flush(Zlib.constants.ZSTD_e_flush, resolve),
         );
       }
       compressor.end();
       await ended;
-      return Buffer.concat(parts);
+      return Buffer.concat(output);
     }
 
     const skippableFrame = Buffer.from([
       0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 1, 2, 3,
     ]);
 
+    // Node.js 22 decodes only the first frame, and ignores the rest of the
+    // body.
+    const decodesAllFrames =
+      zstdSupported &&
+      Zlib.zstdDecompressSync(Buffer.concat([frame(), frame()])).toString() ===
+        rows + rows;
+
+    async function expectEndOfEachFrame(parts: Buffer[], content: string) {
+      const body = Buffer.concat(parts);
+      const frameEnds = new Set(
+        parts.map((_, i) => Buffer.concat(parts.slice(0, i + 1)).length),
+      );
+      for (let length = 1; length <= body.length; length++) {
+        const res = response("zstd", body.subarray(0, length));
+        res.push(null);
+        const result = await readAll(
+          decompress(res, ClickHouseLogLevel.OFF).stream,
+        );
+        if (length === body.length) {
+          expect(result).toEqual({ text: content, error: undefined });
+        } else if (frameEnds.has(length)) {
+          expect(result.error, `length ${length}`).toBeUndefined();
+        } else {
+          expect(result.error, `length ${length}`).toMatchObject({
+            code: "Z_BUF_ERROR",
+          });
+        }
+      }
+    }
+
     it.each([
       {
         layout: "a frame with its content size",
-        frames: async () => [Zlib.zstdCompressSync(rows)],
+        frames: async () => [frame()],
+        content: rows,
       },
       {
         layout: "a frame of flushed blocks with a checksum",
-        frames: async () => [await flushedFrame()],
+        frames: async () => [await flushedFrame([rows, "a".repeat(1000), "b"])],
+        content: rows + "a".repeat(1000) + "b",
       },
+    ])(
+      "ends with no error at the end of $layout, and fails for each other length",
+      async ({ frames, content }) => {
+        await expectEndOfEachFrame(await frames(), content);
+      },
+    );
+
+    it.skipIf(!decodesAllFrames).each([
       {
         layout: "two frames",
-        frames: async () => [
-          Zlib.zstdCompressSync(rows),
-          Zlib.zstdCompressSync(rows),
-        ],
+        frames: [frame(), frame()],
+        content: rows + rows,
       },
       {
         layout: "a frame and a skippable frame",
-        frames: async () => [Zlib.zstdCompressSync(rows), skippableFrame],
+        frames: [frame(), skippableFrame],
+        content: rows,
       },
     ])(
       "ends with no error at the end of each frame of $layout, and fails for each other length",
-      async ({ frames }) => {
-        const parts = await frames();
-        const body = Buffer.concat(parts);
-        const frameEnds = new Set(
-          parts.map((_, i) => Buffer.concat(parts.slice(0, i + 1)).length),
-        );
-        for (let length = 1; length <= body.length; length++) {
-          const res = response("zstd", body.subarray(0, length));
-          res.push(null);
-          const { error } = await readAll(
-            decompress(res, ClickHouseLogLevel.OFF).stream,
-          );
-          if (frameEnds.has(length)) {
-            expect(error, `length ${length}`).toBeUndefined();
-          } else {
-            expect(error, `length ${length}`).toMatchObject({
-              code: "Z_BUF_ERROR",
-            });
-          }
-        }
+      async ({ frames, content }) => {
+        await expectEndOfEachFrame(frames, content);
       },
     );
+
+    it("gives the output of the complete blocks, then the error, when the response ends inside a block", async () => {
+      const first = rows.slice(0, 500);
+      const body = await flushedFrame([first, rows.slice(500)]);
+      // Without the checksum, the empty last block and the end of the second
+      // block.
+      const res = response("zstd", body.subarray(0, body.length - 8));
+      res.push(null);
+      const result = await readAll(decompress(res).stream);
+      expect(result.text).toBe(first);
+      expect(result.error).toMatchObject({ code: "Z_BUF_ERROR" });
+    });
   },
 );
 
