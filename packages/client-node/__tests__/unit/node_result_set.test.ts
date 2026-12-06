@@ -140,13 +140,30 @@ describe("[Node.js] ResultSet", () => {
       Readable.from([Buffer.concat([bom, Buffer.from('{"n":7}\n')])]);
     expect(await makeResultSet(body()).json()).toEqual([{ n: 7 }]);
 
-    const allRows: Row[] = [];
+    const allRows: Row<unknown, DataFormat>[] = [];
     for await (const rows of makeResultSet(body()).stream()) {
       allRows.push(...rows);
     }
     expect(allRows.length).toEqual(1);
     expect(allRows[0].text).toEqual('\ufeff{"n":7}');
     expect(allRows[0].json()).toEqual({ n: 7 });
+  });
+
+  it("should detect an error row after a U+FEFF at the start of the response", async () => {
+    const rs = makeResultSet(
+      Readable.from([
+        Buffer.concat([
+          bom,
+          Buffer.from(
+            '{"exception": "Code: 395. DB::Exception: boom. (SOME_ERROR)"}\n',
+          ),
+        ]),
+      ]),
+    );
+    await expect(rs.json()).rejects.toMatchObject({
+      code: "395",
+      message: "boom.",
+    });
   });
 
   describe.skip("unhandled exceptions with streamable JSON formats", () => {

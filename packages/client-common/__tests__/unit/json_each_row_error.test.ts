@@ -18,6 +18,14 @@ describe.each(["JSONEachRow", "JSONStringsEachRow"])(
       });
     });
 
+    it("detects an error after a U+FEFF that a proxy added", () => {
+      const error = detect(
+        '\ufeff{"exception": "Code: 395. DB::Exception: boom. (SOME_ERROR)"}',
+      );
+      expect(error).toBeInstanceOf(ClickHouseError);
+      expect(error).toMatchObject({ code: "395", message: "boom." });
+    });
+
     it("reports a server message that has no known error code", () => {
       const error = detect('{"exception": "unrecognized server failure"}');
       expect(error).toBeInstanceOf(Error);

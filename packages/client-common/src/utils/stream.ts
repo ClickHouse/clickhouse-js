@@ -7,7 +7,9 @@ export const CARET_RETURN = 0x0d as const;
 
 // Error envelopes have a space after the colon; ordinary JSON rows do not.
 // Capture the encoded message, so JSON.parse checks and decodes only a string.
-const JSON_EXCEPTION_MESSAGE = /^\{"exception": (".*")\}$/s;
+// A proxy can add a U+FEFF in front of the response; `Row.json()` ignores it
+// too.
+const JSON_EXCEPTION_MESSAGE = /^\uFEFF?\{"exception": (".*")\}$/s;
 
 /** Creates an error decoder for the JSON formats that use object rows.
  *  The wire format distinguishes errors from a column named `exception`.
