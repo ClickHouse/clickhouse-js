@@ -44,6 +44,17 @@ describe("readGeometry", () => {
     ]);
   });
 
+  it("decodes a MultiPoint (discriminant 6)", async () => {
+    const r = await reader(
+      "CAST(CAST([(3, 4), (5, 6)] AS MultiPoint) AS Geometry)",
+    );
+    expect(readGeometry(r)).toEqual([
+      [3, 4],
+      [5, 6],
+    ]);
+    expect(r.pos).toBe(r.buf.length);
+  });
+
   describe("advance() edge cases", () => {
     it("throws NeedMoreData for every incomplete prefix (0 .. full.length-1)", async () => {
       const full = await query(

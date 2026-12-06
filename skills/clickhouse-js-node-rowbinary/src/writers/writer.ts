@@ -90,6 +90,7 @@ export {
   writeLineString,
   writePolygon,
   writeMultiLineString,
+  writeMultiPoint,
   writeMultiPolygon,
   writeGeometry,
   type GeometryValue,
