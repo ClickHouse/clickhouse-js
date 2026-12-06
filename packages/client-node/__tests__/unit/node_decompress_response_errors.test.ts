@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
-import type Http from "http";
+import Http from "http";
+import type { AddressInfo } from "net";
 import Stream from "stream";
 import Zlib from "zlib";
 import { setTimeout as sleep } from "timers/promises";
@@ -10,13 +11,17 @@ import {
   decompressResponse,
   isDecompressionError,
 } from "../../src/connection/compression";
+import { createSimpleNodeTestClient } from "../utils/simple_node_client";
 
-// See https://github.com/ClickHouse/clickhouse-js/issues/1167
+// See https://github.com/ClickHouse/clickhouse-js/issues/1167 and
+// https://github.com/ClickHouse/clickhouse-js/issues/1249
+
+const zstdSupported = typeof Zlib.zstdCompressSync === "function";
 
 const compressors = {
   gzip: (bytes: Buffer) => Zlib.gzipSync(bytes),
   br: (bytes: Buffer) => Zlib.brotliCompressSync(bytes),
-  ...(typeof Zlib.zstdCompressSync === "function"
+  ...(zstdSupported
     ? { zstd: (bytes: Buffer) => Zlib.zstdCompressSync(bytes) }
     : {}),
 };
@@ -43,13 +48,16 @@ function response(codec: string, bytes: Buffer) {
   return res;
 }
 
-function decompress(res: Stream.Readable) {
+function decompress(
+  res: Stream.Readable,
+  log_level = ClickHouseLogLevel.ERROR,
+) {
   const logger = new TestLogger();
   const errorSpy = vi.spyOn(logger, "error");
   const result = decompressResponse(
     res as Http.IncomingMessage,
-    new LogWriter(logger, "test", ClickHouseLogLevel.ERROR),
-    ClickHouseLogLevel.ERROR,
+    new LogWriter(logger, "test", log_level),
+    log_level,
   );
   if (isDecompressionError(result)) throw result.error;
   return { stream: result.response, errorSpy };
@@ -153,6 +161,158 @@ describe.each(Object.entries(compressors))(
       };
       await expect(consume()).rejects.toBeInstanceOf(ClickHouseError);
       expect(rows).toBe(1000);
+    });
+  },
+);
+
+describe.each(Object.entries(compressors))(
+  "[Node.js] decompressResponse (%s) when the response ends before the end of the compressed body",
+  (codec, compress) => {
+    it.each([
+      { missing: "the last byte", length: (n: number) => n - 1 },
+      { missing: "the last 8 bytes", length: (n: number) => n - 8 },
+      { missing: "half of the body", length: (n: number) => n >> 1 },
+    ])("fails when $missing is missing", async ({ length }) => {
+      const compressed = compress(Buffer.from(text));
+      const res = response(
+        codec,
+        compressed.subarray(0, length(compressed.length)),
+      );
+      res.push(null);
+      const { stream, errorSpy } = decompress(res);
+      const result = await readAll(stream);
+      expect(text.startsWith(result.text)).toBe(true);
+      expect(result.error).toMatchObject({
+        code: "Z_BUF_ERROR",
+        message: "unexpected end of file",
+      });
+      expect(errorSpy).toHaveBeenCalledTimes(1);
+    });
+  },
+);
+
+describe.skipIf(!zstdSupported)(
+  "[Node.js] decompressResponse (zstd) with each frame layout",
+  () => {
+    const rows = Buffer.from(text.slice(0, 1000));
+
+    /** Flushed blocks and a checksum, as the server sends them: compressed,
+     *  RLE and raw blocks, then an empty last block. */
+    async function flushedFrame() {
+      const compressor = Zlib.createZstdCompress({
+        params: { [Zlib.constants.ZSTD_c_checksumFlag]: 1 },
+      });
+      const parts: Buffer[] = [];
+      compressor.on("data", (part: Buffer) => parts.push(part));
+      const ended = new Promise((resolve) => compressor.on("end", resolve));
+      for (const bytes of [rows, Buffer.alloc(1000, "a"), Buffer.from("b")]) {
+        compressor.write(bytes);
+        await new Promise((resolve) =>
+          compressor.flush(Zlib.constants.ZSTD_e_flush, resolve),
+        );
+      }
+      compressor.end();
+      await ended;
+      return Buffer.concat(parts);
+    }
+
+    const skippableFrame = Buffer.from([
+      0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 1, 2, 3,
+    ]);
+
+    it.each([
+      {
+        layout: "a frame with its content size",
+        frames: async () => [Zlib.zstdCompressSync(rows)],
+      },
+      {
+        layout: "a frame of flushed blocks with a checksum",
+        frames: async () => [await flushedFrame()],
+      },
+      {
+        layout: "two frames",
+        frames: async () => [
+          Zlib.zstdCompressSync(rows),
+          Zlib.zstdCompressSync(rows),
+        ],
+      },
+      {
+        layout: "a frame and a skippable frame",
+        frames: async () => [Zlib.zstdCompressSync(rows), skippableFrame],
+      },
+    ])(
+      "ends with no error at the end of each frame of $layout, and fails for each other length",
+      async ({ frames }) => {
+        const parts = await frames();
+        const body = Buffer.concat(parts);
+        const frameEnds = new Set(
+          parts.map((_, i) => Buffer.concat(parts.slice(0, i + 1)).length),
+        );
+        for (let length = 1; length <= body.length; length++) {
+          const res = response("zstd", body.subarray(0, length));
+          res.push(null);
+          const { error } = await readAll(
+            decompress(res, ClickHouseLogLevel.OFF).stream,
+          );
+          if (frameEnds.has(length)) {
+            expect(error, `length ${length}`).toBeUndefined();
+          } else {
+            expect(error, `length ${length}`).toMatchObject({
+              code: "Z_BUF_ERROR",
+            });
+          }
+        }
+      },
+    );
+  },
+);
+
+describe.skipIf(!zstdSupported)(
+  "[Node.js] query with a zstd response that has a Content-Length",
+  () => {
+    const rows = Array.from({ length: 1000 }, (_, n) => ({ n }));
+
+    async function query(missing: number) {
+      const body = Zlib.zstdCompressSync(
+        Buffer.from(rows.map((row) => JSON.stringify(row) + "\n").join("")),
+      );
+      const server = Http.createServer((_req, res) => {
+        const sent = body.subarray(0, body.length - missing);
+        res.writeHead(200, {
+          "Content-Encoding": "zstd",
+          "Content-Length": sent.length,
+        });
+        res.end(sent);
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, "127.0.0.1", resolve),
+      );
+      const { port } = server.address() as AddressInfo;
+      const client = createSimpleNodeTestClient({
+        url: `http://127.0.0.1:${port}`,
+        compression: { response: { codec: "zstd" } },
+      });
+      try {
+        const rs = await client.query({
+          query: "SELECT n FROM numbers(1000)",
+          format: "JSONEachRow",
+        });
+        return await rs.json();
+      } finally {
+        await client.close();
+        server.close();
+      }
+    }
+
+    it("gives all rows when the body is complete", async () => {
+      await expect(query(0)).resolves.toEqual(rows);
+    });
+
+    it("rejects when the body ends before the end of the frame", async () => {
+      await expect(query(8)).rejects.toMatchObject({
+        code: "Z_BUF_ERROR",
+        message: "unexpected end of file",
+      });
     });
   },
 );
