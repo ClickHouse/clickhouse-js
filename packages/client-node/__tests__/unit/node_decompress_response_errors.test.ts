@@ -504,7 +504,8 @@ describe.skipIf(!zstdSupported)(
       });
     });
 
-    // With the frame check (Node.js 22), this consumer gets only the error.
+    // With the frame check (see zstdReportsTruncation), this consumer gets only
+    // the error.
     it.skipIf(!zstdReportsTruncation())(
       "gives the output to an exec() consumer that reads after the end of the response, then the error",
       async () => {

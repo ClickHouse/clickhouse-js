@@ -190,7 +190,7 @@ const ZSTD_FIELD_SIZES = {
  */
 class ZstdFrames {
   /** The next field to read. `undefined`: the data is not zstd frames, and
-   *  the tracker stops. The decompressor validates the data. */
+   *  the tracker stops. */
   private field: keyof typeof ZSTD_FIELD_SIZES | undefined = "magic_number";
   private readonly bytes = Buffer.alloc(4);
   /** The number of bytes of `field` that are in `bytes`. */
