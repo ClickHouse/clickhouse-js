@@ -226,8 +226,8 @@ describe.skipIf(!zstdSupported)(
       0x50, 0x2a, 0x4d, 0x18, 3, 0, 0, 0, 1, 2, 3,
     ]);
 
-    // Node.js 22 decodes only the first frame, and ignores the rest of the
-    // body.
+    // Some releases, for example Node.js 22, decode only the first frame of
+    // the body.
     const decodesAllFrames =
       zstdSupported &&
       Zlib.zstdDecompressSync(Buffer.concat([frame(), frame()])).toString() ===
@@ -262,7 +262,8 @@ describe.skipIf(!zstdSupported)(
       }
     }
 
-    // On Node.js 24 and later, the default is the check of the decompressor.
+    // The default: the frame check only when the decompressor of the runtime
+    // does not report an incomplete frame (see zstdReportsTruncation).
     describe.each([
       { path: "the frame check", zstd_reports_truncation: false },
       {
@@ -297,6 +298,11 @@ describe.skipIf(!zstdSupported)(
             ]),
           ],
           content: "hello",
+        },
+        {
+          layout: "a skippable frame",
+          frames: async () => [skippableFrame],
+          content: "",
         },
       ])(
         "ends with no error at the end of $layout, and fails for each other length",
