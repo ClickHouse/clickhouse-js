@@ -239,6 +239,7 @@ describe.skipIf(!zstdSupported)(
         const result = await readAll(
           decompress(res, ClickHouseLogLevel.OFF).stream,
         );
+        expect(content.startsWith(result.text), `length ${length}`).toBe(true);
         if (length === body.length) {
           expect(result).toEqual({ text: content, error: undefined });
         } else if (frameEnds.has(length)) {
