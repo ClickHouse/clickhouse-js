@@ -50,7 +50,7 @@ function response(codec: string, bytes: Buffer) {
 
 function decompress(
   res: Stream.Readable,
-  log_level = ClickHouseLogLevel.ERROR,
+  log_level: ClickHouseLogLevel = ClickHouseLogLevel.ERROR,
 ) {
   const logger = new TestLogger();
   const errorSpy = vi.spyOn(logger, "error");
@@ -208,8 +208,8 @@ describe.skipIf(!zstdSupported)(
       const ended = new Promise((resolve) => compressor.on("end", resolve));
       for (const part of parts) {
         compressor.write(part);
-        await new Promise((resolve) =>
-          compressor.flush(Zlib.constants.ZSTD_e_flush, resolve),
+        await new Promise<void>((resolve) =>
+          compressor.flush(Zlib.constants.ZSTD_e_flush, () => resolve()),
         );
       }
       compressor.end();
@@ -262,6 +262,20 @@ describe.skipIf(!zstdSupported)(
         layout: "a frame of flushed blocks with a checksum",
         frames: async () => [await flushedFrame([rows, "a".repeat(1000), "b"])],
         content: rows + "a".repeat(1000) + "b",
+      },
+      {
+        layout: "a frame with a Dictionary_ID of 0",
+        // A single-segment frame header with a 4-byte Dictionary_ID of 0 (no
+        // dictionary), then a last raw block of 5 bytes.
+        frames: async () => [
+          Buffer.concat([
+            Buffer.from([
+              0x28, 0xb5, 0x2f, 0xfd, 0x23, 0, 0, 0, 0, 5, 0x29, 0, 0,
+            ]),
+            Buffer.from("hello"),
+          ]),
+        ],
+        content: "hello",
       },
     ])(
       "ends with no error at the end of $layout, and fails for each other length",
