@@ -273,18 +273,18 @@ describe.skipIf(!zstdSupported)(
     it.skipIf(!decodesAllFrames).each([
       {
         layout: "two frames",
-        frames: [frame(), frame()],
+        frames: async () => [frame(), frame()],
         content: rows + rows,
       },
       {
         layout: "a frame and a skippable frame",
-        frames: [frame(), skippableFrame],
+        frames: async () => [frame(), skippableFrame],
         content: rows,
       },
     ])(
       "ends with no error at the end of each frame of $layout, and fails for each other length",
       async ({ frames, content }) => {
-        await expectEndOfEachFrame(frames, content);
+        await expectEndOfEachFrame(await frames(), content);
       },
     );
 
@@ -299,6 +299,45 @@ describe.skipIf(!zstdSupported)(
       expect(result.text).toBe(first);
       expect(result.error).toMatchObject({ code: "Z_BUF_ERROR" });
     });
+
+    it.each([
+      {
+        data: "data that is not zstd",
+        body: Buffer.from(rows),
+        code: "ZSTD_error_prefix_unknown",
+      },
+      {
+        data: "a block of the reserved type",
+        // A single-segment frame header, then a last block of type 3.
+        body: Buffer.from([0x28, 0xb5, 0x2f, 0xfd, 0x20, 5, 0x07, 0, 0]),
+        code: "ZSTD_error_corruption_detected",
+      },
+      {
+        data: "a frame with a dictionary ID",
+        // A single-segment frame header with a 4-byte Dictionary_ID, then a
+        // last raw block of 5 bytes.
+        body: Buffer.concat([
+          Buffer.from([
+            0x28, 0xb5, 0x2f, 0xfd, 0x23, 1, 0, 0, 0, 5, 0x29, 0, 0,
+          ]),
+          Buffer.from("hello"),
+        ]),
+        code: "ZSTD_error_dictionary_wrong",
+      },
+    ])(
+      "gives the error of the decompressor for $data",
+      async ({ body, code }) => {
+        const res = response("zstd", body);
+        res.push(null);
+        const { stream, errorSpy } = decompress(res);
+        const result = await readAll(stream);
+        expect(result).toEqual({
+          text: "",
+          error: expect.objectContaining({ code }),
+        });
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+      },
+    );
   },
 );
 
