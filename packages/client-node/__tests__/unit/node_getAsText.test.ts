@@ -85,4 +85,12 @@ describe("getAsText", () => {
     const text = "a \ufffd";
     expect(await getAsText(stream)).toBe(text);
   });
+
+  it("should keep a U+FEFF at the start of the stream", async () => {
+    const stream = makeStreamFromBuffers([
+      Buffer.from([0xef, 0xbb]), // first 2 bytes of U+FEFF
+      Buffer.from([0xbf, 0xef, 0xbb, 0xbf, 0x61]), // last byte of U+FEFF, U+FEFF and 'a'
+    ]);
+    expect(await getAsText(stream)).toBe("\ufeff\ufeffa");
+  });
 });

@@ -31,6 +31,19 @@ describe("Select ResultSet", () => {
         '{"number":"0"}\n{"number":"1"}\n{"number":"2"}\n',
       );
     });
+
+    it.each([
+      ["at the start of the response", "EFBBBFEFBBBF61", "\ufeff\ufeffa"],
+      ["inside a value", "61EFBBBF62", "a\ufeffb"],
+    ])("keeps a U+FEFF %s", async (_, hex, value) => {
+      const rs = await client.query({
+        query: "SELECT unhex({hex: String}) AS s FROM numbers(2)",
+        format: "TabSeparated",
+        query_params: { hex },
+      });
+
+      expect(await rs.text()).toBe(`${value}\n${value}\n`);
+    });
   });
 
   describe("json() method", () => {
