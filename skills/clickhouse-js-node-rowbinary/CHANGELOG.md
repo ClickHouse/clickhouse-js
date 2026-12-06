@@ -13,6 +13,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- `readDynamic()` and `readDynamicType()` now read a `Dynamic` value that holds `Time`, `Time64(P)`, `BFloat16` or `QBit(T, N[, stride])`, also nested in an `Array`. Before, they threw `RangeError: unknown Dynamic type tag` for the tags `0x31`, `0x32`, `0x34`, `0x36` and `0x37`. ([#1295])
+
+[#1295]: https://github.com/ClickHouse/clickhouse-js/issues/1295
+
 # 0.2.0
 
 ## New features
