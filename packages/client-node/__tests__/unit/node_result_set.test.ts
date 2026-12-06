@@ -149,22 +149,29 @@ describe("[Node.js] ResultSet", () => {
     expect(allRows[0].json()).toEqual({ n: 7 });
   });
 
-  it("should detect an error row after a U+FEFF at the start of the response", async () => {
-    const rs = makeResultSet(
-      Readable.from([
-        Buffer.concat([
-          bom,
-          Buffer.from(
-            '{"exception": "Code: 395. DB::Exception: boom. (SOME_ERROR)"}\n',
-          ),
+  it.each([
+    ["with", "\n"],
+    ["without", ""],
+  ])(
+    "should detect an error row after a U+FEFF at the start of the response, %s a newline after it",
+    async (_, end) => {
+      const rs = makeResultSet(
+        Readable.from([
+          Buffer.concat([
+            bom,
+            Buffer.from(
+              '{"exception": "Code: 395. DB::Exception: boom. (SOME_ERROR)"}' +
+                end,
+            ),
+          ]),
         ]),
-      ]),
-    );
-    await expect(rs.json()).rejects.toMatchObject({
-      code: "395",
-      message: "boom.",
-    });
-  });
+      );
+      await expect(rs.json()).rejects.toMatchObject({
+        code: "395",
+        message: "boom.",
+      });
+    },
+  );
 
   describe.skip("unhandled exceptions with streamable JSON formats", () => {
     const logAndQuit = (err: Error | unknown, prefix: string) => {

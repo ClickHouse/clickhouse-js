@@ -49,6 +49,7 @@ describe.each(["JSONEachRow", "JSONStringsEachRow"])(
       '{"exception": "invalid\\q"}',
       '{"exception": "unterminated}',
       '{"exception": "raw\nnewline"}',
+      '\ufeff{"exception":"Code: 395. DB::Exception: data. (SOME_ERROR)"}',
     ])("leaves data or malformed envelopes unchanged: %j", (text) => {
       expect(detect(text)).toBeUndefined();
     });

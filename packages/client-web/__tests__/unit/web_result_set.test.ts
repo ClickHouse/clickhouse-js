@@ -140,19 +140,25 @@ describe("[Web] ResultSet", () => {
     expect(allRows[0].json()).toEqual({ n: 7 });
   });
 
-  it("should detect an error row after a U+FEFF at the start of the response", async () => {
-    const rs = new ResultSet(
-      withBOM(
-        '{"exception": "Code: 395. DB::Exception: boom. (SOME_ERROR)"}\n',
-      ),
-      "JSONEachRow",
-      guid(),
-    );
-    await expect(rs.json()).rejects.toMatchObject({
-      code: "395",
-      message: "boom.",
-    });
-  });
+  it.each([
+    ["with", "\n"],
+    ["without", ""],
+  ])(
+    "should detect an error row after a U+FEFF at the start of the response, %s a newline after it",
+    async (_, end) => {
+      const rs = new ResultSet(
+        withBOM(
+          '{"exception": "Code: 395. DB::Exception: boom. (SOME_ERROR)"}' + end,
+        ),
+        "JSONEachRow",
+        guid(),
+      );
+      await expect(rs.json()).rejects.toMatchObject({
+        code: "395",
+        message: "boom.",
+      });
+    },
+  );
 
   it("closes the ResultSet when used with using statement", async ({
     skip,
