@@ -780,7 +780,7 @@ function isInsertColumnsExcept(obj: unknown): obj is InsertColumnsExcept {
 
 /**
  * Quote a ClickHouse SQL identifier (table or column name) with backticks,
- * escaping any embedded backticks by doubling them (ClickHouse's escaping rule).
+ * escaping any embedded backslashes (\\\\) and doubling backticks (ClickHouse rules).
  *
  * Dotted names like `db.table` are split and each part is quoted separately,
  * producing `` `db`.`table` ``, so that a fully qualified table reference keeps
@@ -793,7 +793,7 @@ function quoteIdentifier(raw: string): string {
     .trim()
     .split(".")
     .map((part) => {
-      const escaped = part.replace(/`/g, "``");
+      const escaped = part.replace(/\\/g, "\\").replace(/`/g, "``");
       return `\`${escaped}\``;
     })
     .join(".");
