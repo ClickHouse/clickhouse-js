@@ -171,8 +171,9 @@ function formatNameEnd(stmt: string, j: number): number {
   const k = skipWhitespaceAndComments(stmt, j);
   if (k >= stmt.length) return 0;
   const c = stmt.charAt(k);
-  // A quoted name can follow with no space: FORMAT"JSON".
+  // A quoted name can follow with no space: FORMAT"JSON", FORMAT“JSON”.
   if (c === "`" || c === '"') return skipQuoted(stmt, k);
+  if (c === "“") return unicodeQuotedEnd(stmt, k);
   if (k === j) return 0;
   const m = wordEnd(stmt, k);
   if (m === k || isClauseKeyword(stmt.slice(k, m))) return 0;

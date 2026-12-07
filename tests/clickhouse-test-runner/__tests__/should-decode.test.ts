@@ -33,6 +33,13 @@ describe("shouldDecode", () => {
     expect(shouldDecode("SELECT 'FORMAT JSON' FORMAT TSV")).toBe(false);
     expect(shouldDecode('SELECT 7 AS n FORMAT"JSONEachRow"')).toBe(false);
     expect(shouldDecode("SELECT 7 AS n FORMAT`JSONEachRow`")).toBe(false);
+    expect(shouldDecode("SELECT 7 AS n FORMAT “JSONEachRow”")).toBe(false);
+    expect(shouldDecode("SELECT 7 AS n FORMAT“JSONEachRow”")).toBe(false);
+    expect(
+      shouldDecode(
+        "SELECT 7 AS n FORMAT “JSONEachRow” SETTINGS max_threads = 1",
+      ),
+    ).toBe(false);
   });
 
   it("finds the FORMAT clause after Unicode quotes and `$` in identifiers", () => {
