@@ -3,12 +3,15 @@ import { Cursor } from "@clickhouse/rowbinary/readers/core";
 import { compileRowRenderers, setDefaultTimeZone } from "../tsv-serialize.js";
 import {
   heredocEnd,
+  identifierEnd,
   isWordChar,
+  leadingKeyword,
   skipBlockComment,
   skipLineComment,
   skipQuoted,
   skipWhitespaceAndComments,
   startsLineComment,
+  unicodeQuotedEnd,
   wordEnd,
 } from "../lexer.js";
 import { appendLog } from "../log.js";
@@ -104,9 +107,9 @@ const RESULT_KEYWORDS = new Set([
  * and whose `.reference` is in that other format).
  */
 export function shouldDecode(stmt: string): boolean {
-  if (hasExplicitFormat(stmt)) return false;
-  const kw = leadingKeyword(stmt);
-  return kw !== null && RESULT_KEYWORDS.has(kw);
+  // The keyword first: the FORMAT scan would also read the inline data of an
+  // INSERT.
+  return RESULT_KEYWORDS.has(leadingKeyword(stmt)) && !hasExplicitFormat(stmt);
 }
 
 /**
@@ -122,7 +125,10 @@ function hasExplicitFormat(stmt: string): boolean {
   const n = stmt.length;
   while (i < n) {
     const c = stmt.charAt(i);
-    if (c === "'" || c === '"' || c === "`") {
+    const unicodeEnd = unicodeQuotedEnd(stmt, i);
+    if (unicodeEnd > 0) {
+      i = unicodeEnd;
+    } else if (c === "'" || c === '"' || c === "`") {
       i = skipQuoted(stmt, i);
     } else if (startsLineComment(stmt, i)) {
       i = skipLineComment(stmt, i);
@@ -138,7 +144,7 @@ function hasExplicitFormat(stmt: string): boolean {
       depth--;
       i++;
     } else if (isWordChar(c)) {
-      const j = wordEnd(stmt, i);
+      const j = identifierEnd(stmt, i);
       if (
         depth === 0 &&
         stmt.slice(i, j).toUpperCase() === "FORMAT" &&
@@ -163,9 +169,11 @@ function hasExplicitFormat(stmt: string): boolean {
  */
 function formatNameEnd(stmt: string, j: number): number {
   const k = skipWhitespaceAndComments(stmt, j);
-  if (k === j || k >= stmt.length) return 0;
+  if (k >= stmt.length) return 0;
   const c = stmt.charAt(k);
+  // A quoted name can follow with no space: FORMAT"JSON".
   if (c === "`" || c === '"') return skipQuoted(stmt, k);
+  if (k === j) return 0;
   const m = wordEnd(stmt, k);
   if (m === k || isClauseKeyword(stmt.slice(k, m))) return 0;
   return m;
@@ -180,24 +188,4 @@ function endsQuery(stmt: string, i: number): boolean {
   const k = skipWhitespaceAndComments(stmt, i);
   if (k >= stmt.length || stmt.charAt(k) === ";") return true;
   return stmt.slice(k, wordEnd(stmt, k)).toUpperCase() === "SETTINGS";
-}
-
-/**
- * The leading SQL keyword, upper-cased — skipping leading line/block comments,
- * whitespace and an optional opening parenthesis (`(SELECT ...) ...`). Returns
- * null if no leading word can be found.
- */
-function leadingKeyword(stmt: string): string | null {
-  let s = stmt;
-  // Strip leading comments and whitespace, possibly several in a row.
-  for (;;) {
-    const before = s;
-    s = s.replace(/^\s+/, "");
-    s = s.replace(/^--[^\n]*\n?/, "");
-    s = s.replace(/^\/\*[\s\S]*?\*\//, "");
-    if (s === before) break;
-  }
-  s = s.replace(/^\(+\s*/, "");
-  const m = /^([A-Za-z_]+)/.exec(s);
-  return m ? m[1]!.toUpperCase() : null;
 }
