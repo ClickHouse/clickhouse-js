@@ -20,6 +20,28 @@ describe("shouldDecode", () => {
     expect(shouldDecode("SELECT 1 SETTINGS max_threads=1 FORMAT Pretty")).toBe(
       false,
     );
+    expect(shouldDecode('SELECT 1 FORMAT "Null";')).toBe(false);
+    expect(shouldDecode("SELECT 1 format\nJSON")).toBe(false);
+    expect(shouldDecode("SELECT 1 FORMAT JSON SETTINGS max_threads = 1")).toBe(
+      false,
+    );
+    expect(shouldDecode("SELECT 'FORMAT JSON' FORMAT TSV")).toBe(false);
+  });
+
+  it.each([
+    ["a string", `SELECT 'FORMAT "Null"'`],
+    ["a string", "SELECT 'FORMAT JSON'"],
+    [
+      "a string",
+      "SELECT count() FROM system.query_log WHERE query LIKE '%FORMAT JSON%'",
+    ],
+    ["a heredoc", "SELECT $$FORMAT JSON$$"],
+    ["a line comment", "SELECT 1 -- FORMAT JSON\n"],
+    ["a block comment", "SELECT /* FORMAT JSON */ 1"],
+    ["a column name", "SELECT format FROM t"],
+    ["an alias", "SELECT 1 AS format ORDER BY format DESC"],
+  ])("decodes a statement with FORMAT in %s: %s", (_, sql) => {
+    expect(shouldDecode(sql)).toBe(true);
   });
 
   it("does not decode DDL / INSERT / SET / other non-result statements", () => {

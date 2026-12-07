@@ -1,7 +1,18 @@
 import { compileRowBinaryWithNamesAndTypes } from "@clickhouse/rowbinary/readers/rowBinaryWithNamesAndTypes";
 import { Cursor } from "@clickhouse/rowbinary/readers/core";
 import { compileRowRenderers, setDefaultTimeZone } from "../tsv-serialize.js";
+import {
+  heredocEnd,
+  isWordChar,
+  skipBlockComment,
+  skipLineComment,
+  skipQuoted,
+  skipWhitespaceAndComments,
+  startsLineComment,
+  wordEnd,
+} from "../lexer.js";
 import { appendLog } from "../log.js";
+import { isClauseKeyword } from "../split.js";
 import { type BackendOptions, Session } from "./shared.js";
 
 /**
@@ -99,11 +110,76 @@ export function shouldDecode(stmt: string): boolean {
 }
 
 /**
- * A trailing/explicit `FORMAT <name>` clause (also matches INSERT ... FORMAT).
- * The name can be quoted, as in FORMAT `Null`.
+ * Whether `stmt` has a top-level `FORMAT <name>` clause. The name can be
+ * quoted, as in FORMAT `Null`. Text in quotes, heredocs and comments is not
+ * SQL, so a FORMAT there does not count (`SELECT 'FORMAT JSON'`). Ported from
+ * the harness of clickhouse-connect (`find_format_clause` in
+ * clickhouse_test_runner/formats.py).
  */
 function hasExplicitFormat(stmt: string): boolean {
-  return /\bFORMAT\s+(`[^`]+`|"[^"]+"|[A-Za-z0-9_]+)/i.test(stmt);
+  let depth = 0;
+  let i = 0;
+  const n = stmt.length;
+  while (i < n) {
+    const c = stmt.charAt(i);
+    if (c === "'" || c === '"' || c === "`") {
+      i = skipQuoted(stmt, i);
+    } else if (startsLineComment(stmt, i)) {
+      i = skipLineComment(stmt, i);
+    } else if (stmt.startsWith("/*", i)) {
+      i = skipBlockComment(stmt, i);
+    } else if (c === "$") {
+      const end = heredocEnd(stmt, i);
+      i = end > 0 ? end : i + 1;
+    } else if (c === "(" || c === "[") {
+      depth++;
+      i++;
+    } else if (c === ")" || c === "]") {
+      depth--;
+      i++;
+    } else if (isWordChar(c)) {
+      const j = wordEnd(stmt, i);
+      if (
+        depth === 0 &&
+        stmt.slice(i, j).toUpperCase() === "FORMAT" &&
+        (i === 0 || stmt.charAt(i - 1) !== ".")
+      ) {
+        // `ORDER BY format DESC` ends the query too: a clause keyword after
+        // FORMAT shows an identifier named `format`.
+        const nameEnd = formatNameEnd(stmt, j);
+        if (nameEnd > 0 && endsQuery(stmt, nameEnd)) return true;
+      }
+      i = j;
+    } else {
+      i++;
+    }
+  }
+  return false;
+}
+
+/**
+ * The end offset of the format name after the FORMAT keyword that ends at
+ * `j`, or 0 when no format name follows.
+ */
+function formatNameEnd(stmt: string, j: number): number {
+  const k = skipWhitespaceAndComments(stmt, j);
+  if (k === j || k >= stmt.length) return 0;
+  const c = stmt.charAt(k);
+  if (c === "`" || c === '"') return skipQuoted(stmt, k);
+  const m = wordEnd(stmt, k);
+  if (m === k || isClauseKeyword(stmt.slice(k, m))) return 0;
+  return m;
+}
+
+/**
+ * Whether the text from `i` on can follow the FORMAT clause of a query:
+ * nothing, a semicolon, or a SETTINGS clause. Otherwise FORMAT is an
+ * identifier, as in `SELECT format FROM t`.
+ */
+function endsQuery(stmt: string, i: number): boolean {
+  const k = skipWhitespaceAndComments(stmt, i);
+  if (k >= stmt.length || stmt.charAt(k) === ";") return true;
+  return stmt.slice(k, wordEnd(stmt, k)).toUpperCase() === "SETTINGS";
 }
 
 /**
