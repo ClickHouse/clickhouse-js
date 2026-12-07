@@ -21,6 +21,19 @@ describe("shouldDecode", () => {
       false,
     );
     expect(shouldDecode('SELECT 1 FORMAT "Null";')).toBe(false);
+    expect(shouldDecode("SELECT * FORMAT JSON")).toBe(false);
+    expect(shouldDecode("SELECT 1 AS distinct FORMAT JSONEachRow")).toBe(false);
+    expect(shouldDecode("SELECT 1 distinct FORMAT JSONEachRow")).toBe(false);
+    expect(shouldDecode("SELECT 1 AS select FORMAT JSONEachRow")).toBe(false);
+    expect(
+      shouldDecode("SELECT 1 AS top ORDER BY top FORMAT JSONEachRow"),
+    ).toBe(false);
+    expect(shouldDecode("SELECT now() FORMAT JSONEachRow")).toBe(false);
+    expect(
+      shouldDecode(
+        "SELECT number AS distinct FROM numbers(1) ORDER BY distinct FORMAT JSONEachRow",
+      ),
+    ).toBe(false);
     expect(shouldDecode("SELECT 1 format\nJSON")).toBe(false);
     expect(
       shouldDecode(
@@ -52,6 +65,12 @@ describe("shouldDecode", () => {
         "SELECT 1 AS cost$usd$, '$usd$' AS label FORMAT RowBinaryWithNamesAndTypes",
       ),
     ).toBe(false);
+    expect(shouldDecode("SELECT ‘[’ AS s FORMAT“JSONEachRow”")).toBe(false);
+    expect(
+      shouldDecode(
+        `SELECT 1 AS cost$usd$, '$usd$' AS label FORMAT"JSONEachRow"`,
+      ),
+    ).toBe(false);
   });
 
   it.each([
@@ -67,6 +86,8 @@ describe("shouldDecode", () => {
     ["a line comment", "SELECT 1 -- FORMAT JSON\n"],
     ["a block comment", "SELECT /* FORMAT JSON */ 1"],
     ["a column name", "SELECT format FROM t"],
+    ["a sort key", "SELECT 7 AS format ORDER BY format DESCENDING"],
+    ["a sort key", "SELECT 7 AS format ORDER BY format/**/ASCENDING"],
     ["an alias", "SELECT 1 AS format ORDER BY format DESC"],
   ])("decodes a statement with FORMAT in %s: %s", (_, sql) => {
     expect(shouldDecode(sql)).toBe(true);

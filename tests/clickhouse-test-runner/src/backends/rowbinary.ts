@@ -163,6 +163,9 @@ function hasExplicitFormat(stmt: string): boolean {
   return false;
 }
 
+/** Sort directions that are not clause keywords of the splitter. */
+const SORT_DIRECTIONS = new Set(["ASCENDING", "DESCENDING"]);
+
 /**
  * The end offset of the format name after the FORMAT keyword that ends at
  * `j`, or 0 when no format name follows.
@@ -176,7 +179,14 @@ function formatNameEnd(stmt: string, j: number): number {
   if (c === "“") return unicodeQuotedEnd(stmt, k);
   if (k === j) return 0;
   const m = wordEnd(stmt, k);
-  if (m === k || isClauseKeyword(stmt.slice(k, m))) return 0;
+  const name = stmt.slice(k, m);
+  if (
+    m === k ||
+    isClauseKeyword(name) ||
+    SORT_DIRECTIONS.has(name.toUpperCase())
+  ) {
+    return 0;
+  }
   return m;
 }
 
