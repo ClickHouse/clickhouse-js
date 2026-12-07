@@ -1,4 +1,4 @@
-# 1.25.1
+# 1.26.0
 
 ## Migration Notes
 
