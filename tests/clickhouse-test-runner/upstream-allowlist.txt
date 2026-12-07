@@ -6,7 +6,7 @@
 #   # <test>  # [<id>]                known failure of group <id> (see the end
 #                                     of this file); it does not run
 #
-# Running: 10897.
+# Running: 10896.
 # Known failures: 41 in 3 groups.
 
 00001_select_1
@@ -4474,7 +4474,6 @@
 03054_analyzer_join_alias
 03055_analyzer_subquery_group_array
 03057_analyzer_subquery_alias_join
-03057_private_attach_disk_web
 03058_analyzer_ambiguous_columns
 03059_analyzer_join_engine_missing_column
 03060_analyzer_regular_view_alias
