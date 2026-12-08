@@ -14,6 +14,8 @@ export interface ParsedArgs {
   multiquery: boolean;
   help: boolean;
   serverSettings: Record<string, string>;
+  /** `--param_<name>=<value>`: query parameters, by name. */
+  params: Record<string, string>;
   rawArgv: string[];
 }
 
@@ -37,8 +39,9 @@ const BASE_OPTIONS: readonly OptionSpec[] = [
   { long: "max_insert_threads", hasArg: true },
   { long: "max-insert-threads", hasArg: true },
   { long: "secure", short: "s", hasArg: false },
-  { long: "multiline", short: "n", hasArg: false },
-  { long: "multiquery", hasArg: false },
+  // As in clickhouse-client: `-n` is `--multiquery`, `-m` is `--multiline`.
+  { long: "multiline", short: "m", hasArg: false },
+  { long: "multiquery", short: "n", hasArg: false },
   { long: "multi-query", hasArg: false },
   { long: "help", hasArg: false },
 ];
@@ -76,9 +79,10 @@ const USAGE_TEXT = [
   "      --send_logs_level VALUE  Server log level to send with result",
   "      --max_insert_threads VALUE",
   "                               Max insert threads setting",
+  "      --param_<name>=<value>   Query parameter for {<name>:<type>}",
   "  -s, --secure                 Use HTTPS",
-  "  -n, --multiline              (ignored, accepted for compatibility)",
-  '      --multiquery             Execute multiple ";"-separated queries',
+  "  -m, --multiline              (ignored, accepted for compatibility)",
+  '  -n, --multiquery             (ignored: multiple ";"-separated queries always run)',
   "      --help                   Print this help",
   "",
   "Environment variables:",
@@ -90,6 +94,32 @@ export function printUsage(
   stream: NodeJS.WritableStream = process.stdout,
 ): void {
   stream.write(USAGE_TEXT);
+}
+
+/**
+ * `--port` of the real `clickhouse-client` is the native TCP port, and the
+ * upstream runner passes it: `clickhouse-test` exports `CLICKHOUSE_PORT_TCP`
+ * (9000 by default) for `.sh` tests, and `shell_config.sh` then appends
+ * `--port=$CLICKHOUSE_PORT_TCP` to `$CLICKHOUSE_CLIENT`. This client only
+ * speaks HTTP, so map that port to the matching HTTP(S) port the runner also
+ * exports. Any other port is used as given, as an HTTP port.
+ */
+export function resolveHttpPort(
+  port: number,
+  secure: boolean,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const nativePort = Number(
+    secure
+      ? (env["CLICKHOUSE_PORT_TCP_SECURE"] ?? 9440)
+      : (env["CLICKHOUSE_PORT_TCP"] ?? 9000),
+  );
+  if (port !== nativePort) return port;
+  return Number(
+    secure
+      ? (env["CLICKHOUSE_PORT_HTTPS"] ?? 8443)
+      : (env["CLICKHOUSE_PORT_HTTP"] ?? 8123),
+  );
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -107,6 +137,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     multiquery: false,
     help: false,
     serverSettings: {},
+    params: {},
     rawArgv: [...argv],
   };
 
@@ -159,26 +190,31 @@ export function parseArgs(argv: string[]): ParsedArgs {
         continue;
       }
 
-      // Dynamic / unknown long option. Optional arg.
+      // Any other long option is a query parameter (`--param_x=1`), a setting
+      // (`--max_threads=1`) or a switch (`--allow_repeated_settings`). As in
+      // clickhouse-client, a query parameter always takes the next argument
+      // as its value. A setting takes the next argument only when it does not
+      // start with `-`, or when it is a negative number (`-1`). Thus a switch
+      // does not take the option after it.
+      const isParam =
+        name.startsWith("param_") && name.length > "param_".length;
       let value: string | undefined = inlineValue;
       if (value === undefined) {
         const next = argv[i + 1];
         if (next !== undefined) {
           const isNegativeNumber =
             /^-(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(next);
-          const isKnownLongOption = (() => {
-            if (!next.startsWith("--")) return false;
-            const nextEq = next.indexOf("=");
-            const nextName =
-              nextEq >= 0 ? next.substring(2, nextEq) : next.substring(2);
-            return nextName.length > 0 && LONG_HAS_ARG.has(nextName);
-          })();
-
-          if (!next.startsWith("-") || isNegativeNumber || !isKnownLongOption) {
+          if (isParam || !next.startsWith("-") || isNegativeNumber) {
             value = next;
             i++;
           }
         }
+      }
+      if (isParam) {
+        // As clickhouse-client: a query parameter, not a setting.
+        parsed.params[name.slice("param_".length)] = value ?? "";
+        i++;
+        continue;
       }
       const settingName = name.split("-").join("_");
       if (classifySetting(settingName) === "server") {
