@@ -175,9 +175,10 @@ describe("[Web] Stream error handling", () => {
         clickhouse_settings: {
           ...clickhouse_settings,
           enable_http_compression: 0,
-          // Format the rows in order. With parallel formatting, the server
-          // can drop formatted rows when the exception occurs, and the body
-          // then has fewer than 10 rows.
+          // Format the rows in order, on one thread. With parallel
+          // formatting, the server can drop formatted rows when the
+          // exception occurs, and the body then has fewer than 10 rows.
+          max_threads: 1,
           output_format_parallel_formatting: 0,
         },
       });
@@ -281,6 +282,7 @@ describe("[Web] Stream error handling", () => {
           // See the test above: a compressed response loses the first rows,
           // and parallel formatting can drop rows.
           enable_http_compression: 0,
+          max_threads: 1,
           output_format_parallel_formatting: 0,
         },
       });
