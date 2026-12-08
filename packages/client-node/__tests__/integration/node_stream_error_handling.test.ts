@@ -168,7 +168,13 @@ describe("[Node.js] Stream error handling", () => {
     const { query, clickhouse_settings } = streamErrorQueryParams();
     const result = await client.exec({
       query: `${query} FORMAT JSONEachRow`,
-      clickhouse_settings,
+      clickhouse_settings: {
+        ...clickhouse_settings,
+        // Format the rows in order. With parallel formatting, the server can
+        // drop formatted rows when the exception occurs, and the body then
+        // has fewer than 10 rows.
+        output_format_parallel_formatting: 0,
+      },
     });
     const parts: Buffer[] = [];
     try {

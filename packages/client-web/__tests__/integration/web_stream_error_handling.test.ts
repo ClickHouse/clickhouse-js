@@ -175,6 +175,10 @@ describe("[Web] Stream error handling", () => {
         clickhouse_settings: {
           ...clickhouse_settings,
           enable_http_compression: 0,
+          // Format the rows in order. With parallel formatting, the server
+          // can drop formatted rows when the exception occurs, and the body
+          // then has fewer than 10 rows.
+          output_format_parallel_formatting: 0,
         },
       });
       const parts: Uint8Array[] = [];
@@ -274,8 +278,10 @@ describe("[Web] Stream error handling", () => {
         clickhouse_settings: {
           ...clickhouse_settings,
           http_write_exception_in_output_format: true,
-          // See the test above: a compressed response loses the first rows.
+          // See the test above: a compressed response loses the first rows,
+          // and parallel formatting can drop rows.
           enable_http_compression: 0,
+          output_format_parallel_formatting: 0,
         },
       });
       const parts: string[] = [];
