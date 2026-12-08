@@ -98,6 +98,10 @@ const CLAUSE_KEYWORDS = new Set(
   ).split(" "),
 );
 
+export function isClauseKeyword(word: string): boolean {
+  return CLAUSE_KEYWORDS.has(word.toUpperCase());
+}
+
 /** The words of `sql` outside quotes, heredocs, comments and parentheses. */
 function topLevelWords(sql: string): string[] {
   const words: string[] = [];

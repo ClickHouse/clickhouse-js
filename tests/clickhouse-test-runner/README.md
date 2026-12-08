@@ -377,7 +377,13 @@ hints are ported from the harness of clickhouse-connect.
 - **Output.** The shim sends the format of the backend as `default_format`
   (`query()` of the `json` backend does the same) and does not change the
   query text. A statement with a `FORMAT` clause, also with a quoted name
-  (``FORMAT `Null` ``), gets that format.
+  (``FORMAT `Null` ``), gets that format. The decoding backends send such a
+  statement through `passthrough`. A `FORMAT` in a string, a heredoc or a
+  comment is not a `FORMAT` clause, and neither is a column named `format`
+  that a clause keyword follows (`ORDER BY format DESC`). A column named
+  `format` with an alias or another word after it at the end of the query
+  (`SELECT format JSON`, `INTERVAL format DAY`) counts as one: when in doubt,
+  the statement goes through `passthrough`, which only skips the decoder.
 - **Errors.** An unexpected error stops the shim. It writes the error to
   stderr and exits with the code 1.
 
