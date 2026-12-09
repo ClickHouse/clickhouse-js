@@ -52,6 +52,39 @@ export function wordEnd(text: string, i: number): number {
   return j;
 }
 
+/**
+ * The end offset of the bare identifier that starts at `i`. After its first
+ * character, an identifier can also have `$` (`cost$usd$`).
+ */
+export function identifierEnd(text: string, i: number): number {
+  let j = wordEnd(text, i);
+  while (
+    j < text.length &&
+    (text.charAt(j) === "$" || isWordChar(text.charAt(j)))
+  ) {
+    j++;
+  }
+  return j;
+}
+
+/** The closing quote of each Unicode quote: strings ‘…’, identifiers “…”. */
+const UNICODE_CLOSING_QUOTE = new Map([
+  ["‘", "’"],
+  ["“", "”"],
+]);
+
+/**
+ * The offset after the string (‘…’) or identifier (“…”) in Unicode quotes that
+ * starts at `i`, or 0 when `i` does not start one. They have no escapes: the
+ * first closing quote ends them.
+ */
+export function unicodeQuotedEnd(text: string, i: number): number {
+  const close = UNICODE_CLOSING_QUOTE.get(text.charAt(i));
+  if (close === undefined) return 0;
+  const end = text.indexOf(close, i + 1);
+  return end < 0 ? text.length : end + 1;
+}
+
 /** The offset after the quoted string, identifier or name that starts at `i`. */
 export function skipQuoted(text: string, i: number): number {
   const q = text.charAt(i);

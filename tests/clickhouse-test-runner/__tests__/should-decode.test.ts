@@ -20,6 +20,77 @@ describe("shouldDecode", () => {
     expect(shouldDecode("SELECT 1 SETTINGS max_threads=1 FORMAT Pretty")).toBe(
       false,
     );
+    expect(shouldDecode('SELECT 1 FORMAT "Null";')).toBe(false);
+    expect(shouldDecode("SELECT * FORMAT JSON")).toBe(false);
+    expect(shouldDecode("SELECT 1 AS distinct FORMAT JSONEachRow")).toBe(false);
+    expect(shouldDecode("SELECT 1 distinct FORMAT JSONEachRow")).toBe(false);
+    expect(shouldDecode("SELECT 1 AS select FORMAT JSONEachRow")).toBe(false);
+    expect(
+      shouldDecode("SELECT 1 AS top ORDER BY top FORMAT JSONEachRow"),
+    ).toBe(false);
+    expect(shouldDecode("SELECT now() FORMAT JSONEachRow")).toBe(false);
+    expect(
+      shouldDecode(
+        "SELECT number AS distinct FROM numbers(1) ORDER BY distinct FORMAT JSONEachRow",
+      ),
+    ).toBe(false);
+    expect(shouldDecode("SELECT 1 format\nJSON")).toBe(false);
+    expect(
+      shouldDecode(
+        "SELECT 1 SETTINGS remerge_sort_lowered_memory_bytes_ratio = 2. FORMAT Null",
+      ),
+    ).toBe(false);
+    expect(shouldDecode("SELECT 1 FORMAT JSON SETTINGS max_threads = 1")).toBe(
+      false,
+    );
+    expect(shouldDecode("SELECT 'FORMAT JSON' FORMAT TSV")).toBe(false);
+    expect(shouldDecode('SELECT 7 AS n FORMAT"JSONEachRow"')).toBe(false);
+    expect(shouldDecode("SELECT 7 AS n FORMAT`JSONEachRow`")).toBe(false);
+    expect(shouldDecode("SELECT 7 AS n FORMAT “JSONEachRow”")).toBe(false);
+    expect(shouldDecode("SELECT 7 AS n FORMAT“JSONEachRow”")).toBe(false);
+    expect(
+      shouldDecode(
+        "SELECT 7 AS n FORMAT “JSONEachRow” SETTINGS max_threads = 1",
+      ),
+    ).toBe(false);
+  });
+
+  it("finds the FORMAT clause after Unicode quotes and `$` in identifiers", () => {
+    expect(shouldDecode("SELECT ‘[’ AS s FORMAT JSONEachRow")).toBe(false);
+    expect(shouldDecode("SELECT “(” FROM (SELECT 1 AS “(”) FORMAT JSON")).toBe(
+      false,
+    );
+    expect(
+      shouldDecode(
+        "SELECT 1 AS cost$usd$, '$usd$' AS label FORMAT RowBinaryWithNamesAndTypes",
+      ),
+    ).toBe(false);
+    expect(shouldDecode("SELECT ‘[’ AS s FORMAT“JSONEachRow”")).toBe(false);
+    expect(
+      shouldDecode(
+        `SELECT 1 AS cost$usd$, '$usd$' AS label FORMAT"JSONEachRow"`,
+      ),
+    ).toBe(false);
+  });
+
+  it.each([
+    ["a string", `SELECT 'FORMAT "Null"'`],
+    ["a string", "SELECT 'FORMAT JSON'"],
+    [
+      "a string",
+      "SELECT count() FROM system.query_log WHERE query LIKE '%FORMAT JSON%'",
+    ],
+    ["a string", "SELECT ‘FORMAT JSON’"],
+    ["a heredoc", "SELECT $$FORMAT JSON$$"],
+    ["a heredoc", "SELECT $tag$FORMAT JSON$tag$"],
+    ["a line comment", "SELECT 1 -- FORMAT JSON\n"],
+    ["a block comment", "SELECT /* FORMAT JSON */ 1"],
+    ["a column name", "SELECT format FROM t"],
+    ["a sort key", "SELECT 7 AS format ORDER BY format DESCENDING"],
+    ["a sort key", "SELECT 7 AS format ORDER BY format/**/ASCENDING"],
+    ["an alias", "SELECT 1 AS format ORDER BY format DESC"],
+  ])("decodes a statement with FORMAT in %s: %s", (_, sql) => {
+    expect(shouldDecode(sql)).toBe(true);
   });
 
   it("does not decode DDL / INSERT / SET / other non-result statements", () => {
@@ -41,6 +112,9 @@ describe("shouldDecode", () => {
   it("skips leading comments and whitespace when finding the keyword", () => {
     expect(shouldDecode("-- a comment\nSELECT 1")).toBe(true);
     expect(shouldDecode("/* block */ SELECT 1")).toBe(true);
+    expect(shouldDecode("// FORMAT JSON\nSELECT 7")).toBe(true);
+    expect(shouldDecode("# FORMAT JSON\nSELECT 7")).toBe(true);
+    expect(shouldDecode("/* a /* FORMAT JSON */ b */ SELECT 7")).toBe(true);
     expect(
       shouldDecode("   \n  CREATE TABLE t (a UInt8) ENGINE = Memory"),
     ).toBe(false);
