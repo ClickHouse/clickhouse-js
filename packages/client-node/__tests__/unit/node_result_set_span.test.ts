@@ -1,10 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type {
   ClickHouseSpan,
   ClickHouseSpanAttributes,
   ClickHouseSpanStatus,
 } from "@clickhouse/client-common";
 import Stream, { Readable } from "stream";
+import { finished } from "stream/promises";
 import { ResultSet } from "../../src";
 
 class RecordedSpan implements ClickHouseSpan {
@@ -130,6 +131,53 @@ describe("[Node.js] ResultSet span tracking", () => {
     expect(span.endedTimes).toBe(1);
     expect(span.status).toBeUndefined();
     expect(span.exception).toBeUndefined();
+  });
+
+  it("does not report a caller-destroyed row stream as a failure", async () => {
+    const span = new RecordedSpan();
+    const logError = vi.fn();
+    const source = new Readable({ read() {} });
+    const rs = new ResultSet(
+      source,
+      "JSONEachRow",
+      "query-id",
+      logError,
+      {},
+      undefined,
+      span,
+    );
+    const rows = rs.stream();
+    const closed = finished(rows, { readable: false }).catch(() => {});
+    rows.destroy();
+    await closed;
+    expect(logError).not.toHaveBeenCalled();
+    expect(span.endedTimes).toBe(1);
+    expect(span.exception).toBeUndefined();
+  });
+
+  it("reports a source that closes prematurely", async () => {
+    const span = new RecordedSpan();
+    const logError = vi.fn();
+    const source = new Readable({ read() {} });
+    const rs = new ResultSet(
+      source,
+      "JSONEachRow",
+      "query-id",
+      logError,
+      {},
+      undefined,
+      span,
+    );
+    const rows = rs.stream();
+    const closed = finished(rows, { readable: false }).catch(() => {});
+    source.destroy();
+    await closed;
+    expect(logError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "ERR_STREAM_PREMATURE_CLOSE" }),
+    );
+    expect(span.exception).toMatchObject({
+      code: "ERR_STREAM_PREMATURE_CLOSE",
+    });
   });
 
   it("records a streaming error on the span and ends it exactly once", async () => {
