@@ -1,8 +1,11 @@
 # clickhouse-js review core
 
 What to check in a change to `ClickHouse/clickhouse-js`, and how to weigh it.
-The `SKILL.md` next to this file says how to run a review. This file is the
-only place for the review criteria: other review instructions point here.
+The `SKILL.md` next to this file says how to run a review. This file has the
+review criteria: the root `AGENTS.md` and `.agents/skills/review/SKILL.md`
+point here. `.github/instructions/review.instructions.md` has its own rules
+and does not point here. Where its changelog rule differs (the version of a
+new heading), the root `AGENTS.md` and G1 apply.
 
 Each item is a check to apply to the code that the diff touches. Read the
 code, the callers, and the twin code in the other client. Do not mark an item
@@ -33,12 +36,22 @@ in its section. A removed item stays in the list with its ID and the text
 - `pre_existing`: a real problem that the change did not cause and does not
   promise to fix. Propose an issue; do not block the PR.
 
+A vulnerability that is not public yet (the test is in
+`.claude/skills/issue-classification/SKILL.md`) in code that is on `main`
+or in a release goes into a private security report, never into an issue,
+a PR comment or the GitHub draft, whatever its severity (root `AGENTS.md`,
+#1155). This includes code that the change touches and does not fix (also
+an incomplete fix), and a vulnerability that you can neither confirm nor
+rule out. A vulnerability that only the new code of the change adds is a
+`must_fix` finding: describe the defect and the fix, not how to exploit
+it.
+
 ## A. Errors and streams (check these first)
 
 - A1. **An error reaches the caller.** The client does not log an error and go on.
   Every error path rejects the promise or fails the stream. A Node.js callback
   with a falsy first argument means success, so wrap a non-Error value
-  (#1141: the insert resolved and 499 of 1000 rows were lost).
+  (#1141: the insert resolved, and the table had only 499 of the 1000 rows).
 
   ```js
   catch (e) { callback(e) }                                            // wrong
@@ -50,9 +63,14 @@ in its section. A removed item stays in the list with its ID and the text
   got, or a cleanup promise that nobody awaits (#1087). A test that adds its
   own `'error'` listener can hide this. Not a finding: a test helper started
   without `await` on purpose, so that its rejection fails the run.
+  `ResultSet.close()` is safe in every state: before and after a consumer, and a
+  second time. It does not throw, and it does not add a listener on each call
+  (#638, #767, #1087).
 - A3. **Errors after HTTP 200.** The server can send rows and then an exception in
   the body, marked with the tag from `x-clickhouse-exception-tag`
-  (`EXCEPTION_TAG_HEADER_NAME`). Both `result_set.ts` files must find it, in
+  (`EXCEPTION_TAG_HEADER_NAME`). With `http_write_exception_in_output_format`
+  on, `JSONEachRow` and `JSONStringsEachRow` end instead with an untagged
+  `{"exception": "..."}` row. Both `result_set.ts` files must find it, in
   every format and read mode, with no false positive on a successful body
   that contains similar text. In `...WithNames` formats the first rows are
   names and types, not the exception (#975, #1085, #1168).
@@ -66,8 +84,12 @@ in its section. A removed item stays in the list with its ID and the text
   before the error, or the loss is documented (#1167, #1182).
 - A7. **A promise that wraps a stream settles on every end:** `end`, `error`, and
   `close` with no `end` before it. Prefer `for await` or `pipeline()` to a
-  hand-made promise with listeners. A custom Writable's `final(callback)`
-  calls its callback (#520, #542, #836).
+  hand-made promise with listeners. Not `pipeline()` where rows must reach a
+  slow consumer before the error (A6): it destroys the next stream when the
+  source fails, and a destroyed stream discards its buffer, so the Node.js
+  `ResultSet.stream()` and `decompress()` use `pipe()` and
+  `Stream.finished()` (#1182). A custom Writable's `final(callback)` calls
+  its callback (#520, #542, #836).
 - A8. **Backpressure.** When `write()` returns `false`, wait for `'drain'`. In
   object mode, `highWaterMark` counts objects, not bytes (#1141).
 - A9. **Write Buffers, not strings, to `node:http`.** Node.js 24.22.0+ and 26.9.0+
@@ -97,30 +119,54 @@ in its section. A removed item stays in the list with its ID and the text
   `node_abort_request.test.ts`) and a load test with the old build and the
   new build (A/B), and compare the connection errors. A check of the free
   sockets in JavaScript cannot find a FIN that the event loop did not read
-  yet.
+  yet. A branch that destroys an expired socket leaves the current request with
+  a live socket, its body and its timeout. A loop that destroys free sockets
+  iterates a copy of `freeSockets`, and runs only when `keep_alive.enabled` is
+  true and `idle_socket_ttl` is more than 0 (#645, #648, #649).
 - A12. **Fixed-size write buffers hold whole rows.** An encoder never sends a half
-  row, reports how many rows it wrote, and does not reuse a buffer that the
-  transport did not finish sending (#911, #915).
+  row: it yields only whole rows, so the caller knows which rows it sent. It
+  does not reuse a buffer that the transport did not finish sending (#911,
+  #915).
 
 ## B. Requests, settings and values
 
 - B1. **No SQL parsing in the client.** No regex, lexer or string search on the
   user's query. Use a server setting, a header, or an explicit wrapper such
-  as `TupleParam` (closed series #1067 to #1072).
+  as `TupleParam` (closed series #1065 to #1072, issue #1074).
 - B2. **Server settings are modeled as the server does.** A setting listed as
   client-only is dropped with no error. Use the server's value range
-  (`readonly` is `0 | 1 | 2`; a UInt64 value can be a string) (#706, #422).
+  (`readonly` is `0 | 1 | 2`; a UInt64 value can be a string) (#706, #422). The
+  server caps each field of a request at `http_max_field_value_size` (128 KiB)
+  and ignores that setting when the request sets it: each URL parameter and,
+  with `use_multipart_params`, the SQL and each `param_*` part. So multipart
+  does not lift a size limit (#1089). A multipart body has no request
+  compression: the server answers "No boundary line found" (#1146). Code that
+  reads a setting from `clickhouse_settings` accepts each form of its value
+  (`1`, `'1'`, `true`; a URL gives strings) (#660). A client option does not
+  cancel the setting: `enable_http_compression: 1` sends `Accept-Encoding` also
+  when `decompress_response` is off (#836).
 - B3. **Settings and headers that the client sends itself.** Check what happens
   when the user sends the same one: at client level and per call, in any
   letter case, as a header and as a setting. `X-ClickHouse-Format` wins over
   `default_format`, and formats have aliases (`TSV` = `TabSeparated`)
-  (#1085).
+  (#1085). A setting that the client starts to send on every request is tested
+  on the oldest and the newest supported server, and for a user whose profile
+  constrains it (a `readonly` user, a `CONST` setting), as
+  `default_format_constraint.test.ts` does (#1085).
 - B4. **Binary formats need a binary reader.** `ResultSet.stream()` is line-based:
   Parquet, Arrow and RowBinary need the raw stream. `row.json()` is only for
   JSON formats (#702).
 - B5. **Precision and time.** 64-bit integers, Decimal and DateTime64 do not go
   through a `number`. To a coarser time unit, floor: do not round, do not
   truncate toward zero (#908, #911).
+- B6. **Value codecs follow the server's type grammar.** The value codecs
+  are the RowBinary codec in `skills/clickhouse-js-node-rowbinary/` and its
+  type parser `packages/datatype-parser`. A change there reads each type
+  string as the server does: type names in any letter case, the width of
+  a bare `Enum` (16-bit when a value is outside -128..127), Enum elements
+  with no number (`Enum8('a', 'b')`), duplicate `Map` keys, rows of zero
+  bytes (only `Tuple()` columns). A wrong width gives no error: it shifts
+  every later column (#1130, #1138, #996, #1000).
 
 ## C. Both clients and shared code
 
@@ -134,7 +180,9 @@ in its section. A removed item stays in the list with its ID and the text
   there needs both changelogs and tests in both clients.
 - C3. **Web code does not assume Node.js.** `fetch` network errors are opaque (no
   `ECONNREFUSED`), CORS can fail a request, some browsers cannot stream
-  request bodies, and `keepalive` is not TCP keep-alive (#685, #224).
+  request bodies, and `keepalive` is not TCP keep-alive (#685). `fetch`
+  takes only string header values, so header options are
+  `Record<string, string>` (#224).
 
 ## D. Public API
 
@@ -143,7 +191,7 @@ in its section. A removed item stays in the list with its ID and the text
   check that starts to validate something (make it opt-in, #442), a change of
   how a value is parsed. In TypeScript: a wider union, a new required
   generic, a required constructor parameter, an `enum` replaced by an object
-  (#793), a stricter compiler flag that changes the published `.d.ts`.
+  (#768), a stricter compiler flag that changes the published `.d.ts` (#793).
   Exception: a change to behavior that was never released (check `git tag`)
   is not breaking.
 - D2. **A new option exists in both clients** when it makes sense in both, with the
@@ -166,12 +214,26 @@ in its section. A removed item stays in the list with its ID and the text
 - E2. **Both sides of each new branch:** option set and unset, input accepted and
   rejected, for each connection that uses it (#716, #879).
 - E3. **Unit and integration tests.** Integration tests use the real server. If a
-  test cannot exist, the PR says why.
+  test cannot exist, the PR says why. A live test of a mid-stream exception pins
+  the server's output settings (`max_block_size`, `max_threads: 1`,
+  `output_format_parallel_formatting: 0`,
+  `http_write_exception_in_output_format`), so that the server sends the same
+  rows before the exception block in each run. A Web live test also sets
+  `enable_http_compression: 0`: with compression, the server keeps the first
+  rows and answers 500 with no exception block (#975). An integration test that
+  creates a user or a role also works on `local_cluster`, where nginx sends each
+  request to one of two nodes: it creates them `ON CLUSTER '{cluster}'`, as
+  `packages/client-common/__tests__/fixtures/read_only_user.ts` does, or it runs
+  only on `TestEnv.LocalSingleNode`.
 - E4. **The run exercises the PR's code.** A harness resolves the client from the
   checkout, not from npm. A new suite is in CI. A replaced runner keeps the
-  old cases (#735, #920).
+  old cases (#735, #920). An example in `examples/` runs alone in the CI
+  examples run: it creates the tables that it uses (with `ENGINE` and
+  `ORDER BY`), its fixture files are committed, and it ends with
+  `await client.close()` (#693, #697).
 - E5. **No silent skips.** A skipped test names its reason and issue. A missing
-  test dependency fails the run (#708).
+  test dependency fails the run (#708: a missing jinja2 skipped the template
+  tests with only a warning).
 - E6. **Assertions check the result,** not only "did not throw". A fuzz or a
   generator that leaves out some inputs needs a separate test for them.
 - E7. **Runtimes:** Node.js 22, 24 and 26, Bun, and the Web client, where the code
@@ -182,7 +244,10 @@ in its section. A removed item stays in the list with its ID and the text
   pending read (a FIN of the server) when a request takes it from the pool;
   Node.js 22.12.0 and Bun 1.4.4 do not. For a change to socket reuse or
   keep-alive, also run the tests on Bun and in a `node:22.12-slim`
-  container.
+  container. Node.js 22 accepts a cut zstd frame with no error
+  (nodejs/node#64592, fixed in 24.20.0 and 26.6.0): a zstd response that ends
+  inside the frame gives a partial result and no error. Run a test of response
+  decompression with a cut body also on Node.js 22.
 - E8. **Tests that wait for a fixed time.** A stub that emits `'response'` or
   `'socket'` after its own `sleep(0)`, or a local test server that closes a
   socket after the test's `sleep(0)`, depends on the waits of the client.
@@ -198,10 +263,17 @@ in its section. A removed item stays in the list with its ID and the text
 - E9. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
   removes types without checking them. So read the types in changed test
   files yourself: for example, a type annotation that names a value (a
-  `const` object) is an error that no CI job finds (#1103).
+  `const` object) is an error that no CI job finds (#1103). Test configs and
+  params are typed, not cast (`as ClickHouseSettings`, `as any`): a cast hides a
+  misspelled option, such as `keep_alive: { enable: true }` for `enabled`, and
+  the test then passes with the default (#597, #619, #820).
 - E10. **Upstream SQL tests.** For transport, result-set or error-parsing changes,
   follow `tests/clickhouse-test-runner/AGENTS.md` and propose the
-  `tests:run-core-sql` label.
+  `tests:run-core-sql` label. A change to the harness keeps it a faithful
+  `clickhouse-client` replacement: it forwards the server settings, parses argv
+  like the original, writes each output format as `clickhouse-client` does (a
+  JSON `null` stays `null`), echoes each statement once, and rejects an unknown
+  env value and an empty test selection (#706, #708, #1169).
 
 ## F. Security and privacy
 
@@ -223,17 +295,52 @@ in its section. A removed item stays in the list with its ID and the text
 - G2. **Docs, skills and examples say what the code does:** option names, types,
   defaults, and what a method really does (`ping()` does not check
   credentials, `ping({ select: true })` does). They name only things that
-  exist (#702). This includes contributor docs (README, CONTRIBUTING,
+  exist (#702). A code snippet in docs or skills is valid code in the language
+  of its fence (no `import type` in a `js` block), and it imports or defines all
+  that it uses (`createClient`, `client`, `crypto` from `node:crypto`) (#652,
+  #805). This includes contributor docs (README, CONTRIBUTING,
   `AGENTS.md`, harness docs). Run the `docs-drift-reviewer` agent in
   report-only mode.
-- G3. **Publish workflows:** path filters include `packages/client-common/src/**`
-  and the files that `prepack` copies; triggers list `main` and `release`
-  (#914).
+- G3. **Publish workflows:** the three client publish workflows push-trigger
+  only on `release` (`main` never publishes) and publish `latest` by a
+  `workflow_dispatch` on `release`. Their path filters include
+  `packages/client-common/**` and the files that `prepack` copies. The
+  other publish workflows run only by hand (#914). A publish workflow, and a
+  workflow that uses the shared Cloud service, has a `concurrency` group at
+  workflow level (`needs:` orders the jobs of one run only). With
+  `cancel-in-progress: true`, the key separates the triggers
+  (`github.event_name`), so that a manual run does not cancel a push run (#670).
+  With `cancel-in-progress: false`, a stuck run blocks the queue for GitHub's
+  default of 6 hours, so each job has `timeout-minutes` (#1076). A privileged
+  workflow (a publish, or one that runs on `pull_request_target` or
+  `workflow_run`) runs only trusted code: under `pull_request_target` it never
+  checks out the head or the merge commit of the PR, and a `workflow_dispatch`
+  publish runs only on its branch (`if: github.ref == 'refs/heads/release'`)
+  (#669, #958).
 - G4. **CI supply chain:** third-party actions pinned to a commit SHA, explicit
-  `permissions:`, a dependency gate that fails closed (#769, #886).
+  `permissions:`, a dependency gate that fails closed (#769, #886). Also pinned:
+  the actions of GitHub, such as actions/checkout, a script that a workflow
+  downloads (a URL with a commit SHA, not a branch), and the installs that a
+  workflow runs (`npm ci`, not `npm install`; Python packages by hash) (#644,
+  #958, #1076). Shell in `run:` steps: a step with no `shell:` runs `bash -e`,
+  and `shell: bash` adds `-o pipefail`. A step that uses the output of a command
+  checks that the command succeeded (`if out=$(curl -sf ...); then`), and does
+  not hide its failure with `|| true` (#1045).
 - G5. **Package config:** `main`, `types` and `exports` point to files that the
   build emits; a devDependency that raises the Node.js floor updates
-  `engines.node`; a blocking lint rule is `error` (#885, #643).
+  `engines.node` (#885, #643). A lint or `tsconfig` change drops no check: a
+  check that leaves `tsconfig.base.json` comes back as an ESLint rule that fails
+  the lint, and an ignore entry does not leave out a whole type of file (#40,
+  #646). The ESLint configs make each rule a warning (`onlyWarn()` in
+  `eslint.config.base.mjs`), and the lint scripts run `eslint --max-warnings=0`,
+  so a warning fails CI (#848). A new or bumped dependency keeps the peer ranges
+  compatible (the Vitest browser packages need the exact `vitest` version) and
+  leaves one copy of a package with shared state (the OpenTelemetry core
+  package), and the same PR brings the config changes that it needs (#553, #697,
+  #816, #852). A change of the Node.js floor or of the CI matrix also updates
+  the Node.js versions that README, CONTRIBUTING, RELEASING and the skills
+  state. These call a version LTS only from its Active LTS date: an even release
+  becomes LTS in October of its year (#705, #735, #906).
 
 ## Low-value findings
 
@@ -246,10 +353,16 @@ does not do what it says is always a normal finding.
   memory risk") with no test or trace;
 - the wording of comments, PR descriptions and doc margins;
 - the intent of test code (a helper started without `await` on purpose);
-- runtime validation in hot-path writers, a second guard after validation,
-  or a guard for an API that all supported runtimes have;
+- runtime validation in hot-path writers of what the value's type already
+  guarantees or the server rejects (not a check that stops wrong bytes or an
+  endless loop: #911, #915), a second guard after validation, or a guard for
+  an API that all supported runtimes have;
 - a breaking or deprecation note for a version that was never released;
-- performance claims with no measurement;
+- a fix or a test for an API marked `@deprecated`: it is never released
+  (#892, #964 were closed);
+- performance claims with no measurement, unless the code shows the
+  avoidable work (a copy of a whole body only to count its bytes, string
+  concatenation per row) (#828, #908);
 - node/web duplication.
 
 ## Commands

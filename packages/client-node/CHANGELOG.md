@@ -4,9 +4,11 @@
 
 - Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor of `@clickhouse/client` was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. An install on Node.js 20 now emits an `EBADENGINE` warning. ([#1124])
 - `ClickHouseError.message` no longer ends with the whitespace before the error type (`Table x already exists.` instead of `Table x already exists. `). `code` and `type` do not change. If your code compares the exact message text, update it. ([#1181])
+- `ResultSet.text()` now keeps a U+FEFF at the start of the response (see Bug fixes). By default, ClickHouse does not write a byte order mark. But the response can start with one when a format setting writes it, for example `format_custom_result_before_delimiter` of `CustomSeparated`, or when a query reads a stored file that starts with a UTF-8 byte order mark, for example with `file()`, `url()` or `s3()` and the input format `RawBLOB` or `LineAsString`, or when a proxy between the client and the server adds one. Before, `text()` removed it. Now `text()` returns it. If your code must not get it, remove it yourself, for example with `text.replace(/^\uFEFF/, '')`. `ResultSet.json()` and `Row.json()` ignore it. ([#1241])
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
+[#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241
 
 ## Bug fixes
 
@@ -20,6 +22,8 @@
 - (Node.js only) With Node.js 24.22.0 and later 24.x releases, and with Node.js 26.9.0 and later 26.x releases, `insert()` from a stream of a raw format (for example `CSV` or `TabSeparated`) could stop and fail with a timeout when the stream emitted strings with non-ASCII text. A stream emits strings when it has an encoding, for example `fs.createReadStream(path, 'utf8')`. This is the Node.js bug of [#1148] ([nodejs/node#66781]), which was fixed there only for object-mode streams. The client now writes these strings to the request as Buffers. A stream that emits Buffers was not affected. ([#1259])
 - (Node.js only) `ResultSet.stream()` and `ResultSet.json()` no longer lose rows when a mid-stream error comes and the consumer is slower than the network. Before, the stream failed when the client found the error, and Node.js then discarded the rows that the consumer did not read yet. Also, the server closes the connection after the error, and the response stream discarded its buffer, which can hold the end of the response with the error: the consumer then got `Error: aborted` (`ECONNRESET`) instead of the `ClickHouseError`. Now the consumer gets all the rows before the error, then the server error, with `for await`, `'data'` listeners and `'readable'` with `read()`, also with response compression. In our test (100k rows, then the error, 1 ms for each batch), the old client failed with `Error: aborted` after 77–79% of the rows, and with gzip compression after 27–55% of the rows. A network error also comes after the rows that were received before it. ([#1182])
 - In `JSONEachRow` and `JSONStringsEachRow`, an in-band error row at the end of the response with no newline after it is now detected. Before, the client did not read the bytes after the last newline, so the result was incomplete and there was no error. ClickHouse writes the newline, so this is a defensive fix. ([#1182])
+- `ResultSet.text()` no longer removes a U+FEFF (ZERO WIDTH NO-BREAK SPACE) at the start of the response. Before, the client decoded the response as if this character were a byte order mark. With text formats such as `TabSeparated` or `CustomSeparated`, the first value of the first row then lost one U+FEFF, with no error. `ResultSet.stream()` was not affected. Also, `Row.json()`, and `ResultSet.json()` with streamable JSON formats such as `JSONEachRow`, now ignore a U+FEFF at the start of a row, as `ResultSet.json()` with `JSON` did before. A JSON text cannot start with this character, but a proxy can add it. `ResultSet.stream()` and `ResultSet.json()` also detect an in-band error row after such a U+FEFF. Before, `stream()` returned the error row as data, and `json()` threw a `SyntaxError`. ([#1240], [#1241])
+- (Node.js only) With the `zstd` response codec (`compression: { response: { codec: 'zstd' } }`) on Node.js 22, a response that ends before the end of its zstd frame, or that has an empty body, now fails with `Z_BUF_ERROR` (`unexpected end of file`), as with `gzip` and `br`. Before, `ResultSet.json()` and `ResultSet.stream()` returned only the rows that were decoded, with no error, because the zstd decompressor of Node.js 22 does not report an incomplete frame ([nodejs/node#64592]). This can occur when a proxy ends the response early, or when the close of the connection is the end of the response. The client checks the zstd frames itself only when the zstd decompressor of the runtime does not report an incomplete frame: on Node.js 22, on Node.js 24 before 24.20.0, and on Node.js 26 before 26.6.0. With a frame check, a consumer of the `exec()` stream that reads only after the end of the response can get the error before the rest of the output, as with `gzip` and `br`. ([#1249], [#1302])
 
 [#975]: https://github.com/ClickHouse/clickhouse-js/pull/975
 [#988]: https://github.com/ClickHouse/clickhouse-js/issues/988
@@ -33,7 +37,12 @@
 [#1174]: https://github.com/ClickHouse/clickhouse-js/pull/1174
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
 [#1182]: https://github.com/ClickHouse/clickhouse-js/pull/1182
+[#1240]: https://github.com/ClickHouse/clickhouse-js/issues/1240
+[#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241
+[#1249]: https://github.com/ClickHouse/clickhouse-js/issues/1249
 [#1259]: https://github.com/ClickHouse/clickhouse-js/pull/1259
+[#1302]: https://github.com/ClickHouse/clickhouse-js/pull/1302
+[nodejs/node#64592]: https://github.com/nodejs/node/issues/64592
 [nodejs/node#66781]: https://github.com/nodejs/node/issues/66781
 [nodejs/node#66782]: https://github.com/nodejs/node/pull/66782
 

@@ -26,7 +26,7 @@ import {
 import { Buffer } from "buffer";
 import type { Readable, TransformCallback } from "stream";
 import Stream, { Transform } from "stream";
-import { getAsText } from "./utils";
+import { getAsText, withoutLeadingBOM } from "./utils";
 import { createJSONEachRowErrorDetector } from "./common/utils/stream";
 
 const NEWLINE = 0x0a as const;
@@ -208,7 +208,9 @@ export class ResultSet<
       try {
         const text = await getAsText(stream);
         this.span_bytes += Buffer.byteLength(text);
-        const parsed = this.jsonHandling.parse<ResultJSONType<T, Format>>(text);
+        const parsed = this.jsonHandling.parse<ResultJSONType<T, Format>>(
+          withoutLeadingBOM(text),
+        );
         // Record the returned row count for non-streaming consumption too, so
         // `db.response.returned_rows` is present regardless of the format /
         // consumption style (see countReturnedRows).
@@ -246,7 +248,7 @@ export class ResultSet<
       return {
         text,
         json<T>(): T {
-          return jsonHandling.parse(text);
+          return jsonHandling.parse(withoutLeadingBOM(text));
         },
       };
     };
