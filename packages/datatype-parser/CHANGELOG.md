@@ -14,9 +14,9 @@
 
 ## Bug fixes
 
-- Decode `\xHH` escapes in type names as UTF-8 bytes. Escaped enum labels and quoted field names now match the corresponding literal characters. Escapes with invalid UTF-8 bytes now return a parse error rather than a different label. ([#1305])
+- Decode `\xHH` escapes in type names as UTF-8 bytes. Escaped enum labels and quoted field names now match the corresponding literal characters. Escapes with invalid UTF-8 bytes now return a parse error rather than a different label. ([#1346])
 
-[#1305]: https://github.com/ClickHouse/clickhouse-js/issues/1305
+[#1346]: https://github.com/ClickHouse/clickhouse-js/pull/1346
 
 # 0.1.3
 
