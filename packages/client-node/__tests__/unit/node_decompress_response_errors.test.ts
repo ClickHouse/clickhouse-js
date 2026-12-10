@@ -145,6 +145,17 @@ describe.each(Object.entries(compressors))(
       expect(res.destroyed).toBe(true);
     });
 
+    it("does not log an error when the ResultSet is closed", async () => {
+      const res = response(codec, compress(Buffer.from(text)));
+      const { stream, errorSpy } = decompress(res);
+      const rs = new ResultSet(stream, "JSONEachRow", "test");
+      const closed = finished(stream).catch(() => {});
+      rs.close();
+      await closed;
+      expect(errorSpy).not.toHaveBeenCalled();
+      expect(res.destroyed).toBe(true);
+    });
+
     it("gives a slow ResultSet consumer all rows, then the server error, when the response is aborted after the error", async () => {
       const res = response(codec, compress(Buffer.from(text + errorRow)));
       const { stream } = decompress(res);

@@ -28,6 +28,7 @@ import type { Readable, TransformCallback } from "stream";
 import Stream, { Transform } from "stream";
 import { getAsText, withoutLeadingBOM } from "./utils";
 import { createJSONEachRowErrorDetector } from "./common/utils/stream";
+import { ResultSetClosedError } from "./result_set_closed_error";
 
 const NEWLINE = 0x0a as const;
 
@@ -524,7 +525,12 @@ export class ResultSet<
         err &&
         err !== reportedError &&
         err.name !== "AbortError" &&
-        err.message !== resultSetClosedMessage
+        err.message !== resultSetClosedMessage &&
+        !(
+          "code" in err &&
+          err.code === "ERR_STREAM_PREMATURE_CLOSE" &&
+          !toRows.errored
+        )
       ) {
         logError(err);
         resultSet.finishSpan(err);
@@ -548,12 +554,12 @@ export class ResultSet<
     // not keep adding listeners.
     if (!this._stream.destroyed) {
       this._stream.on("error", ignoreClosureError);
-      this._stream.destroy(new Error(resultSetClosedMessage));
+      this._stream.destroy(new ResultSetClosedError());
     }
     // After a mid-stream error, the source is already destroyed, but the
     // stream of rows can still have rows and the pending error.
     if (this.rowStream !== undefined && !this.rowStream.destroyed) {
-      this.rowStream.destroy(new Error(resultSetClosedMessage));
+      this.rowStream.destroy(new ResultSetClosedError());
     }
     this.finishSpan();
   }
