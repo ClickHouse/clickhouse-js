@@ -40,6 +40,24 @@ This skill is the source of truth for the release process. It supersedes the old
    rowbinary) — which differ in version bumping and publish workflow. Pick the
    right section below.
 
+   **Decide on the two clients before you bump a version.** Shared code goes into
+   both clients, so a release of one client often must include the other. If you
+   find this out after the first release PR, you must do a second bump, a second
+   release PR, a second `head` build and a second test round. Before you start,
+   compare `main` with the last release tag of each client:
+
+   ```bash
+   git fetch origin --tags
+   git log --oneline client-<ver>..origin/main -- packages/client-node packages/client-common
+   git log --oneline client-web-<ver>..origin/main -- packages/client-web packages/client-common
+   ```
+
+   Also read the top section of `packages/client-node/CHANGELOG.md` and
+   `packages/client-web/CHANGELOG.md` on `origin/main`. If both clients have
+   unreleased entries, or the common sources changed, recommend that the user
+   releases both clients together (see
+   [Releasing both clients together](#releasing-both-clients-together)).
+
 2. **`release` is a long-lived, protected branch.** It is _not_ a per-release
    branch. The `npm-publish` GitHub Actions environment only permits the
    `release` branch to deploy, and it additionally **requires a manual approval**
@@ -146,7 +164,9 @@ gh pr create --base release --head main \
 - If review surfaces issues, **do not push to `release`**. Fix on `main` via a
   separate PR (use the `fix-release-pr` skill), then the release PR picks the fix
   up automatically. Keep `release` and `main` from drifting.
-- When it's clean, **merge the release PR**.
+- When it's clean, **merge the release PR** with a **merge commit**. The
+  `release` ruleset permits only this merge method. A squash merge would make
+  `release` and `main` drift apart.
 
 ### Step 4 — Watch the automatic `head` publish + e2e
 
@@ -166,12 +186,24 @@ and runs integration tests, and the Web client runs a real-browser smoke
   ```bash
   gh run list --workflow=publish-client.yml --branch release --limit 3
   gh run view <run-id> --json url -q .url      # hand this URL to the human to approve
-  gh run watch <run-id>                        # waits for completion
+  # `gh run watch` stops early while a run waits at the approval gate. Poll instead:
+  until [ "$(gh run view <run-id> --json status -q .status)" = completed ]; do sleep 30; done
+  gh run view <run-id> --json conclusion,jobs \
+    --jq '.conclusion, (.jobs[] | "  \(.name): \(.conclusion)")'
   ```
   (Use `publish-client-web.yml` / `publish-client-common.yml` for the other
   packages.)
-- The `e2e` job in `publish-client.yml` / `publish-client-web.yml` is sufficient
-  verification — **no manual `@head` testing is needed**. Just watch it.
+- Only the required reviewers of the `npm-publish` environment can approve. If
+  the user is not one of them, tell them to ask a reviewer.
+- A client that you do not release gets no approval request. The path filters
+  can start its workflow (every version bump changes `package-lock.json`, an
+  input of both client workflows), but its `plan` job finds that its version is
+  already on npm and skips the `head` job. If a `head` job of a client that you
+  do not release waits for approval, do not approve it: tell the user to cancel
+  it (`gh run cancel <run-id>`).
+- The `e2e` job in `publish-client.yml` / `publish-client-web.yml` is the
+  required verification. Watch it. The maintainers can also test the `head`
+  build in downstream projects before Step 5. If they do, wait for their result.
 - Write down the version that the `head` job published (for example
   `1.26.0-head.27ed965.1`). Step 5 needs it.
 - **If e2e fails:** the broken build is already on npm under the `head` tag.
@@ -194,22 +226,35 @@ gh workflow run publish-client.yml --ref release -f head_version=<tested head ve
 # gh workflow run publish-client-common.yml --ref release  # @clickhouse/client-common (deprecated, no input)
 ```
 
-`latest` is a new build from the commit that `release` points to, not a copy
-of the `head` build. Before the approval gate, a `verify` job checks that
-`head_version` is on npm and was built from that commit. If `release` moved
-after the `head` build, the run fails and publishes nothing: test the `head`
-build of the new commit, then dispatch again with its version.
+**`latest` is a new build, not a promotion of the `head` build.** The workflow
+builds the package again from the commit that `release` points to when the run
+starts. Before the approval gate, a `verify` job checks that `head_version` is
+on npm and was built from that commit. If `release` moved after the `head`
+build, the run fails and publishes nothing: test the `head` build of the new
+commit, then dispatch again with its version. So do not merge anything into
+`release` between the `head` test and this dispatch.
 
 This also runs under `npm-publish` → **approval gate again**. Same drill: hand
-over the approval URL, then watch:
+over the approval URL, then poll until the run completes (as in Step 4):
 
 ```bash
 gh run list --workflow=publish-client.yml --branch release --event workflow_dispatch --limit 1
 gh run view <run-id> --json url -q .url
-gh run watch <run-id>
 ```
 
 Repeat for each package being released, dispatching its own workflow.
+
+**If the `e2e` job fails with `E404` on the new tarball** (in the step "Install
+… at the published version"), npm does not serve the tarball yet. The package
+metadata can show the new version some minutes before the tarball is
+available. Wait until the tarball URL returns 200, then rerun only the failed
+jobs. If you rerun before that, the jobs fail again in the same way:
+
+```bash
+until [ "$(curl -s -o /dev/null -w '%{http_code}' \
+  https://registry.npmjs.org/@clickhouse/client-web/-/client-web-<ver>.tgz)" = 200 ]; do sleep 20; done
+gh run rerun <run-id> --failed
+```
 
 For the deprecated `@clickhouse/client-common`, if you ever cut one, also confirm
 its npm deprecation notice is in place (it should already be).
@@ -224,10 +269,15 @@ package's** `CHANGELOG.md` (e.g. `packages/client-node/CHANGELOG.md` for
 - The tag was pushed by the publish workflow: `client-<ver>` / `client-web-<ver>`
   / `client-common-<ver>` (note: client tags have **no** `v` prefix).
 - Use the CHANGELOG section that documents this release as the body. Extract it
-  (the lines under `# <version>` up to the next `# ` header):
+  (the lines under `# <version>` up to the next `# ` header). Read the file from
+  the released commit, not from your working tree: a local checkout can be
+  behind, and then the section is empty or old. Check that the result is not
+  empty:
   ```bash
-  awk -v v="1.23.0" '$0=="# "v{f=1;next} /^# /{f=0} f' \
-    packages/client-node/CHANGELOG.md > /tmp/notes.md
+  git fetch origin --tags
+  git show client-1.23.0:packages/client-node/CHANGELOG.md \
+    | awk -v v="1.23.0" '$0=="# "v{f=1;next} /^# /{f=0} f' > /tmp/notes.md
+  test -s /tmp/notes.md
   ```
 - **Do not pass `--title`** — GitHub renders the title from the tag itself. These
   are not pre-releases, so do not pass `--prerelease`:
@@ -241,6 +291,30 @@ package's** `CHANGELOG.md` (e.g. `packages/client-node/CHANGELOG.md` for
   gh release list --limit 50
   git ls-remote --tags origin | grep -oE 'client(-web|-common)?-[0-9.]+'
   ```
+
+### Releasing both clients together
+
+Use this path when `@clickhouse/client` and `@clickhouse/client-web` must both
+ship (see "Decide on the two clients" above). Both packages then ship from the
+same tested `release` commit, with one release PR:
+
+1. **Changelogs:** do Step 1 for both `packages/client-node/CHANGELOG.md` and
+   `packages/client-web/CHANGELOG.md`.
+2. **Bumps:** `bump-version.yml` bumps one package for each run. Dispatch it one
+   time for each client, then merge both bump PRs into `main`. The bump PRs are
+   opened by the workflow, so they do not start the full CI. Make sure that the
+   push CI on `main` passes after each merge.
+3. **One release PR:** open it only after both bumps are on `main`. Merge it
+   with a merge commit.
+4. **Both `head` builds:** both versions are unreleased, so the merge starts a
+   `head` build for each client. Approve both, and watch both `e2e` jobs. If
+   you test in downstream projects, test both `head` builds together.
+5. **Both `latest` builds:** dispatch `publish-client.yml` and
+   `publish-client-web.yml`, each with the `head_version` of its own tested
+   `head` build, and approve both. Both `verify` jobs check that `release` is
+   still at the tested commit.
+6. **Two GitHub Releases:** one for `client-<ver>` and one for
+   `client-web-<ver>`, each with the notes of its own changelog.
 
 ---
 
@@ -310,12 +384,13 @@ Same as Part A, Step 6, using the standalone tag (`datatype-parser-v<ver>` /
 
 **Client packages:**
 
+0. Decide on both clients: compare `main` with each client's last tag and changelog. If both must ship, follow "Releasing both clients together".
 1. Verify/fix the top section of the package's own `CHANGELOG.md` (e.g. `packages/client-node/CHANGELOG.md`) on `main` (quick PR if wrong).
 2. `gh workflow run bump-version.yml --ref main -f package=… -f bump_type=…` → review & merge the bump PR to `main`.
-3. `gh pr create --base release --head main` → review the whole release PR → merge.
-4. Auto `head` publish (per-client `publish-client*.yml`, path-scoped, only for an unreleased version) + e2e on push to `release` → **approve** at `npm-publish`, watch e2e, note the `head` version. (If e2e fails: retag the bad build to `debugging`, fix forward.)
-5. `gh workflow run publish-client.yml --ref release -f head_version=<tested head version>` (or `-web`; `-common` has no input) per package → **approve**, watch.
-6. `gh release create <client-…-tag> --notes-file <changelog-section>` (no `--title`, not prerelease); backfill missing releases.
+3. `gh pr create --base release --head main` → review the whole release PR → merge with a merge commit.
+4. Auto `head` publish (per-client `publish-client*.yml`, path-scoped, only for an unreleased version) + e2e on push to `release` → **approve** at `npm-publish`, poll until e2e completes, note the `head` version. (If e2e fails: retag the bad build to `debugging`, fix forward.)
+5. `gh workflow run publish-client.yml --ref release -f head_version=<tested head version>` (or `-web`; `-common` has no input) per package → **approve**, poll. The `verify` job fails if `release` moved since the `head` build. (On `E404` for the new tarball: wait for 200, then `gh run rerun <id> --failed`.)
+6. `gh release create <client-…-tag> --notes-file <changelog-section from the tag>` (no `--title`, not prerelease); backfill missing releases.
 
 **Standalone packages (datatype-parser / rowbinary):**
 
