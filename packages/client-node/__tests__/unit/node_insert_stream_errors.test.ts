@@ -1,4 +1,12 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import {
+  describe,
+  it,
+  expect,
+  vi,
+  beforeEach,
+  afterEach,
+  type MockInstance,
+} from "vitest";
 import Http from "node:http";
 import type net from "node:net";
 import Stream from "stream";
@@ -60,14 +68,15 @@ async function sourceClosed(values: Stream.Readable): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
-const consoleErrorSpy = vi.spyOn(console, "error");
+const isBun = "bun" in process.versions;
 
 describe("[Node.js] insert from an object-mode stream that fails does not write to console.error", () => {
   let server: Server;
   let client: ClickHouseClient;
+  let consoleErrorSpy: MockInstance<typeof console.error>;
 
   beforeEach(async () => {
-    consoleErrorSpy.mockClear();
+    consoleErrorSpy = vi.spyOn(console, "error");
     server = await startServer();
     client = createSimpleNodeTestClient({
       url: server.url,
@@ -76,6 +85,7 @@ describe("[Node.js] insert from an object-mode stream that fails does not write 
   });
 
   afterEach(async () => {
+    consoleErrorSpy.mockRestore();
     await client.close();
     await server.close();
   });
@@ -137,8 +147,8 @@ describe("[Node.js] insert from an object-mode stream that fails does not write 
     await server.firstData;
     values.destroy(error);
     // On Bun, insert() rejects with a socket error instead of the source
-    // error, so the test checks only that the insert fails.
-    await expect(result).rejects.toThrow();
+    // error, so there the test checks only that the insert fails.
+    await expect(result).rejects.toThrow(isBun ? undefined : "source failed");
     await sourceClosed(values);
     expect(consoleErrorSpy).not.toHaveBeenCalled();
   });
@@ -157,6 +167,28 @@ describe("[Node.js] insert from an object-mode stream that fails does not write 
     controller.abort();
     await expect(result).rejects.toThrow("The user aborted a request.");
     await sourceClosed(values);
+    expect(consoleErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it("when the request times out", { timeout: 10_000 }, async () => {
+    const timeoutClient = createSimpleNodeTestClient({
+      url: server.url,
+      request_timeout: 200,
+      log: { level: ClickHouseLogLevel.OFF },
+    });
+    const values = new Stream.Readable({ objectMode: true, read() {} });
+    values.push({ id: 1 });
+    try {
+      const result = timeoutClient.insert({
+        table: "t",
+        values,
+        format: "JSONEachRow",
+      });
+      await expect(result).rejects.toThrow("Timeout error.");
+      await sourceClosed(values);
+    } finally {
+      await timeoutClient.close();
+    }
     expect(consoleErrorSpy).not.toHaveBeenCalled();
   });
 });
