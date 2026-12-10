@@ -245,8 +245,10 @@ it.
   Node.js 22.12.0 and Bun 1.4.4 do not. For a change to socket reuse or
   keep-alive, also run the tests on Bun and in a `node:22.12-slim`
   container. Node.js 22 accepts a cut zstd frame with no error
-  (nodejs/node#64592, fixed in 24.20.0 and 26.6.0): a zstd response that ends
-  inside the frame gives a partial result and no error. Run a test of response
+  (nodejs/node#64592, fixed in 24.20.0 and 26.6.0). On such a runtime, the
+  Node.js client checks the zstd frames itself (`ZstdFrames` in
+  `packages/client-node/src/connection/compression.ts`) and fails a response
+  that ends inside the frame with `Z_BUF_ERROR` (#1302). Run a test of response
   decompression with a cut body also on Node.js 22.
 - E8. **Tests that wait for a fixed time.** A stub that emits `'response'` or
   `'socket'` after its own `sleep(0)`, or a local test server that closes a
