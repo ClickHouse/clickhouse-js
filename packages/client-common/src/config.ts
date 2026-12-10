@@ -435,9 +435,8 @@ export function mergeConfigs(
       } else {
         let baseAtPath: Record<string, any> = base;
         for (const key of path) {
-          if (baseAtPath[key] === undefined) {
-            baseAtPath[key] = {};
-          }
+          // Detach merged paths before applying URL values to caller defaults.
+          baseAtPath[key] = { ...baseAtPath[key] };
           baseAtPath = baseAtPath[key];
         }
         const baseAtKey = baseAtPath[key];
