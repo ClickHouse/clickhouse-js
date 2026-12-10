@@ -9,8 +9,8 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      # One weekly PR for all action updates. `dependency-type` does not apply
-      # to GitHub Actions, so the group must match by name.
+      # One weekly PR for all action version updates. `dependency-type` does
+      # not apply to GitHub Actions, so the group must match by name.
       github-actions:
         patterns: ["*"]
   - package-ecosystem: "npm"
@@ -22,6 +22,9 @@ updates:
       default-days: 7
       exclude:
         - "@clickhouse/*"
+    # Each major has its own PR. A higher limit (default 5) lets the weekly
+    # group open while majors wait for a migration.
+    open-pull-requests-limit: 10
     groups:
       # One weekly PR for the minor and patch updates. The Vitest packages are
       # in this group too, so they move together. A major update gets its own
@@ -38,6 +41,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "@vitest/*"
         update-types: ["version-update:semver-major"]
+      - dependency-name: "@types/node"
+        versions: ["25.3.0"]
+      - dependency-name: "typescript-eslint"
+        versions: ["8.56.0"]
   # Security updates only (no version updates) for the other lockfiles: one PR
   # for all of these directories. Add a new directory with a lockfile here.
   - package-ecosystem: "npm"
