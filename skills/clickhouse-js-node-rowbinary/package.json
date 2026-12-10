@@ -1,6 +1,6 @@
 {
   "name": "@clickhouse/rowbinary",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "RowBinary building blocks for Node.js — read and write (decode/encode) ClickHouse RowBinary / RowBinaryWithNames(AndTypes) streams. Ships with the clickhouse-js-node-rowbinary agent skill.",
   "homepage": "https://github.com/ClickHouse/clickhouse-js/tree/main/skills/clickhouse-js-node-rowbinary",
   "license": "Apache-2.0",
