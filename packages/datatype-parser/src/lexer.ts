@@ -73,6 +73,11 @@ interface DecodeResult {
   pos: number;
 }
 
+const hexEscapeDecoder = new TextDecoder("utf-8", {
+  fatal: true,
+  ignoreBOM: true,
+});
+
 /// Decode the body of a quoted token (string literal or quoted identifier).
 /// `quote` is the surrounding quote character. Handles C-style backslash
 /// escapes and the SQL doubled-quote escape (e.g. '' inside '...'). Mirrors
@@ -104,6 +109,33 @@ function decodeQuoted(input: string, pos: number, quote: string): DecodeResult {
         };
       }
       const e = input[pos + 1] as string;
+      if (e === "x") {
+        const escape = /\\x[0-9A-Fa-f]{2}/y;
+        escape.lastIndex = pos;
+        const bytes: number[] = [];
+        for (
+          let match = escape.exec(input);
+          match;
+          match = escape.exec(input)
+        ) {
+          bytes.push(Number.parseInt(match[0].slice(2), 16));
+          pos = escape.lastIndex;
+        }
+        if (bytes.length > 0) {
+          /// Each escape contributes one byte, not one Unicode character.
+          try {
+            out += hexEscapeDecoder.decode(Uint8Array.from(bytes));
+          } catch {
+            return {
+              ok: false,
+              out,
+              error: "invalid UTF-8 in hex escapes",
+              pos,
+            };
+          }
+          continue;
+        }
+      }
       switch (e) {
         case "b":
           out += "\b";
