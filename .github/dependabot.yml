@@ -9,8 +9,10 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      workflows:
-        dependency-type: "development"
+      # One weekly PR for all action updates. `dependency-type` does not apply
+      # to GitHub Actions, so the group must match by name.
+      github-actions:
+        patterns: ["*"]
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
@@ -21,21 +23,35 @@ updates:
       exclude:
         - "@clickhouse/*"
     groups:
-      # Vitest packages peer-depend on the exact same version, so they must move
-      # together; a partial major bump fails `npm install` with ERESOLVE.
-      vitest:
-        patterns:
-          - "vitest"
-          - "@vitest/*"
+      # One weekly PR for the minor and patch updates. The Vitest packages are
+      # in this group too, so they move together. A major update gets its own
+      # PR: it can need a migration, and it must not block the other updates.
       dev-dependencies:
         dependency-type: "development"
+        update-types: ["minor", "patch"]
+      security:
+        applies-to: "security-updates"
+        patterns: ["*"]
     ignore:
       # Vitest majors need a deliberate migration across all workspaces.
       - dependency-name: "vitest"
         update-types: ["version-update:semver-major"]
       - dependency-name: "@vitest/*"
         update-types: ["version-update:semver-major"]
-      - dependency-name: "@types/node"
-        versions: ["25.3.0"]
-      - dependency-name: "typescript-eslint"
-        versions: ["8.56.0"]
+  # Security updates only (no version updates) for the other lockfiles: one PR
+  # for all of these directories. Add a new directory with a lockfile here.
+  - package-ecosystem: "npm"
+    directories:
+      - "/demo/logs"
+      - "/examples/node"
+      - "/examples/web"
+      - "/skills/clickhouse-js-node-rowbinary"
+      - "/tests/e2e/install"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 0
+    groups:
+      security-other-directories:
+        applies-to: "security-updates"
+        patterns: ["*"]
