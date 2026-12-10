@@ -3,52 +3,46 @@ import type { BaseClickHouseClientConfigOptions } from "../../src/config";
 import { mergeConfigs, prepareConfigWithURL } from "../../src/config";
 import { ClickHouseLogLevel } from "../../src/logger";
 import { TestLogger } from "../utils/test_logger";
-import { createClient as createNodeClient } from "../../../client-node/src/index";
-import { createClient as createWebClient } from "../../../client-web/src/index";
+import { createSimpleTestClient } from "../utils/simple_client";
 
 describe("URL configuration merge", () => {
-  for (const [name, createClient] of [
-    ["Node", createNodeClient],
-    ["Web", createWebClient],
-  ] as const) {
-    it(`${name} preserves nested config objects when creating a client`, async () => {
-      const defaults = {
-        compression: { request: false, response: false },
-        keep_alive: { enabled: true },
-        clickhouse_settings: { async_insert: 0 },
-        http_headers: { "X-Custom": "base" },
-        log: { level: ClickHouseLogLevel.OFF, LoggerClass: TestLogger },
-      } satisfies BaseClickHouseClientConfigOptions;
-      const original = {
-        compression: { request: false, response: false },
-        keep_alive: { enabled: true },
-        clickhouse_settings: { async_insert: 0 },
-        http_headers: { "X-Custom": "base" },
-        log: { level: ClickHouseLogLevel.OFF, LoggerClass: TestLogger },
-      };
-      const client = createClient({
-        ...defaults,
-        url:
-          "http://localhost:8123?compression_request=true&keep_alive_enabled=false&" +
-          "ch_async_insert=1&http_header_X-Custom=url&log_level=ERROR",
-      });
-      try {
-        expect(defaults).toEqual(original);
-      } finally {
-        await client.close();
-      }
+  it("preserves nested config objects when creating a client", async () => {
+    const defaults = {
+      compression: { request: false, response: false },
+      keep_alive: { enabled: true },
+      clickhouse_settings: { async_insert: 0 },
+      http_headers: { "X-Custom": "base" },
+      log: { level: ClickHouseLogLevel.OFF, LoggerClass: TestLogger },
+    } satisfies BaseClickHouseClientConfigOptions;
+    const original = {
+      compression: { request: false, response: false },
+      keep_alive: { enabled: true },
+      clickhouse_settings: { async_insert: 0 },
+      http_headers: { "X-Custom": "base" },
+      log: { level: ClickHouseLogLevel.OFF, LoggerClass: TestLogger },
+    };
+    const client = createSimpleTestClient({
+      ...defaults,
+      url:
+        "http://localhost:8123?compression_request=true&keep_alive_enabled=false&" +
+        "ch_async_insert=1&http_header_X-Custom=url&log_level=ERROR",
     });
-
-    it(`${name} accepts frozen nested defaults with URL overrides`, async () => {
-      const client = createClient({
-        url: "http://localhost:8123?keep_alive_enabled=false&http_header_X-Custom=url",
-        keep_alive: Object.freeze({ enabled: true }),
-        http_headers: Object.freeze({ "X-Custom": "base" }),
-        log: { level: ClickHouseLogLevel.OFF, LoggerClass: TestLogger },
-      });
+    try {
+      expect(defaults).toEqual(original);
+    } finally {
       await client.close();
+    }
+  });
+
+  it("accepts frozen nested defaults with URL overrides", async () => {
+    const client = createSimpleTestClient({
+      url: "http://localhost:8123?keep_alive_enabled=false&http_header_X-Custom=url",
+      keep_alive: Object.freeze({ enabled: true }),
+      http_headers: Object.freeze({ "X-Custom": "base" }),
+      log: { level: ClickHouseLogLevel.OFF, LoggerClass: TestLogger },
     });
-  }
+    await client.close();
+  });
 
   it("does not carry the first client's URL settings into reused defaults", () => {
     const defaults = {
@@ -107,5 +101,57 @@ describe("URL configuration merge", () => {
       wait_for_async_insert: 0,
     });
     expect(base.clickhouse_settings).toEqual({ async_insert: 1 });
+  });
+
+  it("merges multiple URL entries into one map", () => {
+    const config = prepareConfigWithURL(
+      {
+        url:
+          "http://localhost:8123?http_header_X-One=one&" +
+          "http_header_X-Two=two&http_header_X-Three=three",
+      },
+      new TestLogger(),
+      null,
+    );
+    expect(config.http_headers).toEqual({
+      "X-One": "one",
+      "X-Two": "two",
+      "X-Three": "three",
+    });
+  });
+
+  it("keeps caller aliases independent when merging different paths", () => {
+    const shared = { common: "default", untouched: "keep" };
+    const base = { http_headers: shared, clickhouse_settings: shared };
+    const result = mergeConfigs(
+      base,
+      {
+        http_headers: { common: "header" },
+        clickhouse_settings: { common: "setting" },
+      },
+      new TestLogger(),
+    );
+    expect(result.http_headers).toEqual({
+      common: "header",
+      untouched: "keep",
+    });
+    expect(result.clickhouse_settings).toEqual({
+      common: "setting",
+      untouched: "keep",
+    });
+    expect(result.http_headers).not.toBe(result.clickhouse_settings);
+    expect(base.http_headers).toBe(shared);
+    expect(base.clickhouse_settings).toBe(shared);
+    expect(shared).toEqual({ common: "default", untouched: "keep" });
+  });
+
+  it("keeps untouched nested objects when the URL branch is empty", () => {
+    const headers = { "X-Custom": "base" };
+    const result = mergeConfigs(
+      { http_headers: headers },
+      { http_headers: {} },
+      new TestLogger(),
+    );
+    expect(result.http_headers).toBe(headers);
   });
 });
