@@ -1,3 +1,11 @@
+# 1.26.1
+
+## Bug fixes
+
+- (Node.js only) When an insert from an object-mode stream fails, the client no longer writes the error to stderr with `console.error` outside of its logger. This occurred when the insert failed before the client encoded all rows of the stream. Examples are a row with a `BigInt` value, an error of the source stream, an abort with `abort_signal`, and a request timeout. The `log` option did not control this output. `insert()` rejects as before, and the logger still logs the failed insert (`Insert: HTTP request error.`, level `ERROR`). ([#1345])
+
+[#1345]: https://github.com/ClickHouse/clickhouse-js/pull/1345
+
 # 1.26.0
 
 ## Migration Notes

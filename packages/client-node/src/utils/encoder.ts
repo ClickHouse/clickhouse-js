@@ -77,10 +77,8 @@ export class NodeValuesEncoder implements ValuesEncoder<Stream.Readable> {
   }
 }
 
-function pipelineCb(err: NodeJS.ErrnoException | null) {
-  if (err) {
-    // FIXME: use logger instead
-    // eslint-disable-next-line no-console
-    console.error(err);
-  }
+function pipelineCb(): void {
+  // `Stream.pipeline` must have a callback. Do not log the error here: the
+  // connection already logs the failed insert (see `NodeBaseConnection.insert`
+  // in node_base_connection.ts), and insert() rejects.
 }
