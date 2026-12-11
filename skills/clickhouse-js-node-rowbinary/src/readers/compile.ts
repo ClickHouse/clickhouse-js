@@ -50,6 +50,7 @@ import {
   readDecimal64,
   readDecimal128,
   readDecimal256,
+  readDecimal512,
 } from "./decimals.js";
 import { readEnum8, readEnum16 } from "./enums.js";
 import {
@@ -264,7 +265,8 @@ function decimalReader(node: Node): Reader<unknown> {
   if (precision <= 9) return readDecimal32(scale);
   if (precision <= 18) return readDecimal64(scale);
   if (precision <= 38) return readDecimal128(scale);
-  return readDecimal256(scale);
+  if (precision <= 76) return readDecimal256(scale);
+  return readDecimal512(scale);
 }
 
 /** The nullary (no-argument) scalar types, mapped to their leaf readers. */
