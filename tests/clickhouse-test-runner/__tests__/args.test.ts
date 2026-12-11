@@ -171,4 +171,138 @@ describe("parseArgs", () => {
     const a = parseArgs(["--max-threads=4"]);
     expect(a.serverSettings).toEqual({ max_threads: "4" });
   });
+
+  it.each([
+    [["--async_insert", "0", "--enable_parallel_replicas", "0"]],
+    [["--async_insert=0", "--enable_parallel_replicas=0"]],
+    [["--async-insert", "0", "--enable-parallel-replicas", "0"]],
+  ])(
+    "forwards the feature-tag settings of clickhouse-test as server settings: %j",
+    (argv) => {
+      expect(parseArgs(argv).serverSettings).toEqual({
+        async_insert: "0",
+        enable_parallel_replicas: "0",
+      });
+    },
+  );
+
+  it("forwards the feature-tag settings in the command line of a .sql test of clickhouse-test", () => {
+    const a = parseArgs([
+      "--log_comment",
+      "03531_insert_removing_sparse_transform.sql-test_x",
+      "--database=test_x",
+      "--send_logs_level=warning",
+      "--multiquery",
+      "--enable_parallel_replicas",
+      "0",
+      "--async_insert",
+      "0",
+      "--client_logs_file=/tmp/test.stderr-fatal",
+    ]);
+    expect(a.serverSettings).toEqual({
+      enable_parallel_replicas: "0",
+      async_insert: "0",
+    });
+    expect(a.database).toBe("test_x");
+    expect(a.sendLogsLevel).toBe("warning");
+  });
+
+  it.each([
+    [["--allow_repeated_settings", "--max_threads", "4"]],
+    [["--allow_repeated_settings", "--max_threads=4"]],
+    [["--max_threads=2", "--allow_repeated_settings", "--max_threads", "4"]],
+    [["--allow-repeated-settings", "--max-threads", "4"]],
+  ])(
+    "does not take a following setting as the value of a switch: %j",
+    (argv) => {
+      expect(parseArgs(argv).serverSettings).toEqual({ max_threads: "4" });
+    },
+  );
+
+  it("does not take a following short option as the value of a switch", () => {
+    const a = parseArgs(["--allow_repeated_settings", "-q", "SELECT 1"]);
+    expect(a.query).toBe("SELECT 1");
+    expect(a.serverSettings).toEqual({});
+  });
+
+  it("does not take a following short option as the value of a setting", () => {
+    const a = parseArgs(["--async_insert", "-n"]);
+    expect(a.serverSettings).toEqual({ async_insert: "1" });
+    expect(a.multiquery).toBe(true);
+  });
+
+  it("does not take a following query parameter as the value of a switch", () => {
+    const a = parseArgs(["--allow_repeated_settings", "--param_x", "1"]);
+    expect(a.params).toEqual({ x: "1" });
+  });
+
+  it.each([
+    [["--param_x", "abc"], "abc"],
+    [["--param_x", "-abc"], "-abc"],
+    [["--param_x", "-1"], "-1"],
+    [["--param_x", "--max_threads", "4"], "--max_threads"],
+  ])(
+    "takes the next argument as the value of a query parameter: %j",
+    (argv, expected) => {
+      const a = parseArgs(argv);
+      expect(a.params).toEqual({ x: expected });
+      expect(a.serverSettings).toEqual({});
+    },
+  );
+
+  it("forwards the feature-tag settings after --allow_repeated_settings in the command line of clickhouse-test with a client option", () => {
+    const a = parseArgs([
+      "--log_comment",
+      "03531_insert_removing_sparse_transform.sql-test_x",
+      "--database=test_x",
+      "--send_logs_level=warning",
+      "--multiquery",
+      "--async_insert=1",
+      "--async_insert=1",
+      "--allow_repeated_settings",
+      "--enable_parallel_replicas",
+      "0",
+      "--async_insert",
+      "0",
+      "--client_logs_file=/tmp/test.stderr-fatal",
+    ]);
+    expect(a.serverSettings).toEqual({
+      async_insert: "0",
+      enable_parallel_replicas: "0",
+    });
+    expect(a.logComment).toBe(
+      "03531_insert_removing_sparse_transform.sql-test_x",
+    );
+    expect(a.database).toBe("test_x");
+  });
+
+  it.each([
+    [["--max_threads", "4"], { max_threads: "4" }],
+    [["--max_threads", "-1"], { max_threads: "-1" }],
+    [["--max_threads", "-1.5e3"], { max_threads: "-1.5e3" }],
+    [["--async_insert"], { async_insert: "1" }],
+    [
+      ["--async_insert", "--max_threads", "4"],
+      { async_insert: "1", max_threads: "4" },
+    ],
+  ])(
+    "takes the next argument as the value of a setting unless it is an option: %j",
+    (argv, expected) => {
+      expect(parseArgs(argv).serverSettings).toEqual(expected);
+    },
+  );
+
+  it("keeps a known option after a switch", () => {
+    const a = parseArgs([
+      "--allow_repeated_settings",
+      "--log_comment",
+      "c",
+      "--no-secure",
+      "--database",
+      "d",
+    ]);
+    expect(a.logComment).toBe("c");
+    expect(a.database).toBe("d");
+    expect(a.serverSettings).toEqual({});
+  });
 });

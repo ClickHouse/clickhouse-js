@@ -190,28 +190,27 @@ export function parseArgs(argv: string[]): ParsedArgs {
         continue;
       }
 
-      // Dynamic / unknown long option. Optional arg.
+      // Any other long option is a query parameter (`--param_x=1`), a setting
+      // (`--max_threads=1`) or a switch (`--allow_repeated_settings`). As in
+      // clickhouse-client, a query parameter always takes the next argument
+      // as its value. A setting takes the next argument only when it does not
+      // start with `-`, or when it is a negative number (`-1`). Thus a switch
+      // does not take the option after it.
+      const isParam =
+        name.startsWith("param_") && name.length > "param_".length;
       let value: string | undefined = inlineValue;
       if (value === undefined) {
         const next = argv[i + 1];
         if (next !== undefined) {
           const isNegativeNumber =
             /^-(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(next);
-          const isKnownLongOption = (() => {
-            if (!next.startsWith("--")) return false;
-            const nextEq = next.indexOf("=");
-            const nextName =
-              nextEq >= 0 ? next.substring(2, nextEq) : next.substring(2);
-            return nextName.length > 0 && LONG_HAS_ARG.has(nextName);
-          })();
-
-          if (!next.startsWith("-") || isNegativeNumber || !isKnownLongOption) {
+          if (isParam || !next.startsWith("-") || isNegativeNumber) {
             value = next;
             i++;
           }
         }
       }
-      if (name.startsWith("param_") && name.length > "param_".length) {
+      if (isParam) {
         // As clickhouse-client: a query parameter, not a setting.
         parsed.params[name.slice("param_".length)] = value ?? "";
         i++;

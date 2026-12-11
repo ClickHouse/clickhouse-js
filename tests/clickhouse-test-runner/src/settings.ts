@@ -1,6 +1,16 @@
 export type SettingScope = "server" | "client_only" | "unknown";
 
+/**
+ * The command-line settings that the shim sends to the server.
+ *
+ * `tests/clickhouse-test` sets `async_insert` and `enable_parallel_replicas`
+ * to 0 for a test with the tag `no-async-insert` or `no-parallel-replicas`
+ * (`FEATURE_TAG_OVERRIDES`), because the test does not work with the feature.
+ * The server default of `async_insert` is 1, so the shim must send them.
+ */
 export const SERVER_SETTINGS: ReadonlySet<string> = new Set([
+  "async_insert",
+  "enable_parallel_replicas",
   "max_insert_threads",
   "max_threads",
   "send_logs_level",

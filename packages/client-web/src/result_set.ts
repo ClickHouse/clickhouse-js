@@ -21,7 +21,7 @@ import {
   RecordsJSONFormats,
   validateStreamFormat,
 } from "./common/index";
-import { getAsText } from "./utils";
+import { getAsText, withoutLeadingBOM } from "./utils";
 import { createJSONEachRowErrorDetector } from "./common/utils/stream";
 
 const NEWLINE = 0x0a as const;
@@ -156,7 +156,9 @@ export class ResultSet<
         // Same as text(): record text.length (UTF-16 code-unit count) rather
         // than span_bytes to avoid the TextEncoder allocation.
         this.span_text_length = text.length;
-        const parsed = this.jsonHandling.parse<ResultJSONType<T, Format>>(text);
+        const parsed = this.jsonHandling.parse<ResultJSONType<T, Format>>(
+          withoutLeadingBOM(text),
+        );
         // Record the returned row count for non-streaming consumption too, so
         // `db.response.returned_rows` is present regardless of the format /
         // consumption style (see countReturnedRows).
@@ -192,13 +194,14 @@ export class ResultSet<
     const exceptionTag = this.exceptionTag;
     const jsonHandling = this.jsonHandling;
     const detectJSONError = createJSONEachRowErrorDetector(this.format);
-    const decoder = new TextDecoder("utf-8");
+    // Keep a U+FEFF at the start of a row: the server sent it.
+    const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
     const toRow = (bytes: Uint8Array): Row => {
       const text = decoder.decode(bytes);
       return {
         text,
         json<T>(): T {
-          return jsonHandling.parse(text);
+          return jsonHandling.parse(withoutLeadingBOM(text));
         },
       };
     };

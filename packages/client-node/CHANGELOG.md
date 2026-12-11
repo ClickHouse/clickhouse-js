@@ -1,16 +1,25 @@
+# 1.26.1
+
+## Bug fixes
+
+- Fixed an issue where the client ignored the connection URL's `session_id`. The URL value now overrides the client option. A per-request `session_id` still takes precedence. ([#1253])
+
+[#1253]: https://github.com/ClickHouse/clickhouse-js/pull/1253
+
 # 1.26.0
 
 ## Migration Notes
 
 - Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor of `@clickhouse/client` was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. An install on Node.js 20 now emits an `EBADENGINE` warning. ([#1124])
 - `ClickHouseError.message` no longer ends with the whitespace before the error type (`Table x already exists.` instead of `Table x already exists. `). `code` and `type` do not change. If your code compares the exact message text, update it. ([#1181])
+- `ResultSet.text()` now keeps a U+FEFF at the start of the response (see Bug fixes). By default, ClickHouse does not write a byte order mark. But the response can start with one when a format setting writes it, for example `format_custom_result_before_delimiter` of `CustomSeparated`, or when a query reads a stored file that starts with a UTF-8 byte order mark, for example with `file()`, `url()` or `s3()` and the input format `RawBLOB` or `LineAsString`, or when a proxy between the client and the server adds one. Before, `text()` removed it. Now `text()` returns it. If your code must not get it, remove it yourself, for example with `text.replace(/^\uFEFF/, '')`. `ResultSet.json()` and `Row.json()` ignore it. ([#1241])
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
+[#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241
 
 ## Bug fixes
 
-- Fixed an issue where the client ignored the connection URL's `session_id`. The URL value now overrides the client option. A per-request `session_id` still takes precedence. ([#1253])
 - Fixed the detection of mid-stream exceptions (ClickHouse 25.11+) in `ResultSet.stream()`. A bare `\r\n` in a _successful_ response body is no longer mistaken for an error: an exception is confirmed only by the `__exception__` marker together with the random per-response `x-clickhouse-exception-tag` token. This unbreaks streaming binary formats such as `Parquet` and CRLF-terminated `CSV` / `TSV` (`output_format_*_crlf_end_of_line`). The exception block is now also detected when it is split across several chunks of the response: it is buffered until it is complete, its bytes are not emitted as rows, and the error contains the full server message. The rows that the server sent before the exception block reach the consumer before the error, also with `for await`. If the exception block is malformed, the stream fails with an error instead of hanging the event loop. ([#975])
 - `ClickHouseError.type` is now the type of the error, also when the message has other `(UPPERCASE)` groups before it, such as a type name (`Nullable(JSON)`), a token of a syntax error (`failed at position 38 (TABLE)`) or `(NULL)`. Before, the client took the first such group, so `type` was wrong (for example `JSON` instead of `ILLEGAL_TYPE_OF_ARGUMENT`) and `message` was cut there. This also works with the `stacktrace` setting, for a request with a `session_id`, and when the message has text such as `(FOO) (version 1)` or `(ABC), Stack trace (` in the message of `throwIf`. For a wrapped error, such as `CANNOT_EXTRACT_TABLE_STRUCTURE` around `INCORRECT_DATA`, `type` is now the type of the outer error, which has the same `code`. ([#1174], [#1181])
 - `ResultSet.stream()` and `ResultSet.json()` now detect in-band error rows in `JSONEachRow` and `JSONStringsEachRow` when `http_write_exception_in_output_format` is enabled. They report the server error instead of returning it as data, including when `exception` is the only result column. Real data in a column named `exception` stays as data, even if its value looks like a server error. ([#1168])
@@ -20,6 +29,8 @@
 - (Node.js only) With Node.js 24.22.0 and later 24.x releases, and with Node.js 26.9.0 and later 26.x releases, an insert from an object-mode stream (for example `JSONEachRow`) with non-ASCII text, such as `é` or `日本語`, could stop after about 64 KiB of the request body and fail with a timeout. The cause is a bug in `http.ClientRequest` of these Node.js releases ([nodejs/node#66781]): it waited for a `'drain'` event that did not come when the client wrote strings. The client now writes the encoded rows as Buffers. Earlier Node.js releases, for example 22.x, were not affected. Node.js fixed the bug in [nodejs/node#66782], but Node.js 24.22.3 and 26.13.1 do not have that fix. ([#1148])
 - (Node.js only) `ResultSet.stream()` and `ResultSet.json()` no longer lose rows when a mid-stream error comes and the consumer is slower than the network. Before, the stream failed when the client found the error, and Node.js then discarded the rows that the consumer did not read yet. Also, the server closes the connection after the error, and the response stream discarded its buffer, which can hold the end of the response with the error: the consumer then got `Error: aborted` (`ECONNRESET`) instead of the `ClickHouseError`. Now the consumer gets all the rows before the error, then the server error, with `for await`, `'data'` listeners and `'readable'` with `read()`, also with response compression. In our test (100k rows, then the error, 1 ms for each batch), the old client failed with `Error: aborted` after 77–79% of the rows, and with gzip compression after 27–55% of the rows. A network error also comes after the rows that were received before it. ([#1182])
 - In `JSONEachRow` and `JSONStringsEachRow`, an in-band error row at the end of the response with no newline after it is now detected. Before, the client did not read the bytes after the last newline, so the result was incomplete and there was no error. ClickHouse writes the newline, so this is a defensive fix. ([#1182])
+- `ResultSet.text()` no longer removes a U+FEFF (ZERO WIDTH NO-BREAK SPACE) at the start of the response. Before, the client decoded the response as if this character were a byte order mark. With text formats such as `TabSeparated` or `CustomSeparated`, the first value of the first row then lost one U+FEFF, with no error. `ResultSet.stream()` was not affected. Also, `Row.json()`, and `ResultSet.json()` with streamable JSON formats such as `JSONEachRow`, now ignore a U+FEFF at the start of a row, as `ResultSet.json()` with `JSON` did before. A JSON text cannot start with this character, but a proxy can add it. `ResultSet.stream()` and `ResultSet.json()` also detect an in-band error row after such a U+FEFF. Before, `stream()` returned the error row as data, and `json()` threw a `SyntaxError`. ([#1240], [#1241])
+- (Node.js only) With the `zstd` response codec (`compression: { response: { codec: 'zstd' } }`) on Node.js 22, a response that ends before the end of its zstd frame, or that has an empty body, now fails with `Z_BUF_ERROR` (`unexpected end of file`), as with `gzip` and `br`. Before, `ResultSet.json()` and `ResultSet.stream()` returned only the rows that were decoded, with no error, because the zstd decompressor of Node.js 22 does not report an incomplete frame ([nodejs/node#64592]). This can occur when a proxy ends the response early, or when the close of the connection is the end of the response. The client checks the zstd frames itself only when the zstd decompressor of the runtime does not report an incomplete frame: on Node.js 22, on Node.js 24 before 24.20.0, and on Node.js 26 before 26.6.0. With a frame check, a consumer of the `exec()` stream that reads only after the end of the response can get the error before the rest of the output, as with `gzip` and `br`. ([#1249], [#1302])
 
 [#975]: https://github.com/ClickHouse/clickhouse-js/pull/975
 [#988]: https://github.com/ClickHouse/clickhouse-js/issues/988
@@ -33,9 +44,13 @@
 [#1174]: https://github.com/ClickHouse/clickhouse-js/pull/1174
 [#1181]: https://github.com/ClickHouse/clickhouse-js/pull/1181
 [#1182]: https://github.com/ClickHouse/clickhouse-js/pull/1182
+[#1240]: https://github.com/ClickHouse/clickhouse-js/issues/1240
+[#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241
+[#1249]: https://github.com/ClickHouse/clickhouse-js/issues/1249
+[#1302]: https://github.com/ClickHouse/clickhouse-js/pull/1302
+[nodejs/node#64592]: https://github.com/nodejs/node/issues/64592
 [nodejs/node#66781]: https://github.com/nodejs/node/issues/66781
 [nodejs/node#66782]: https://github.com/nodejs/node/pull/66782
-[#1253]: https://github.com/ClickHouse/clickhouse-js/pull/1253
 
 # 1.25.0
 

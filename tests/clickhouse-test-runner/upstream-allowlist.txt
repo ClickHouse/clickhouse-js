@@ -6,8 +6,8 @@
 #   # <test>  # [<id>]                known failure of group <id> (see the end
 #                                     of this file); it does not run
 #
-# Running: 10892.
-# Known failures: 46 in 3 groups.
+# Running: 10897.
+# Known failures: 41 in 3 groups.
 
 00001_select_1
 00002_system_numbers
@@ -1576,6 +1576,7 @@
 01413_allow_non_metadata_alters
 01413_alter_update_supertype
 01413_if_array_uuid
+01413_rows_events
 01413_truncate_without_table_keyword
 01414_bloom_filter_index_with_const_column
 01414_freeze_does_not_prevent_alters
@@ -2675,6 +2676,7 @@
 02185_range_hashed_dictionary_open_ranges
 02185_split_by_char
 02186_range_hashed_dictionary_intersecting_intervals
+02187_insert_values_with_mv
 02187_test_final_and_limit_modifier
 02188_parser_dictionary_primary_key
 02188_table_function_format
@@ -2836,6 +2838,7 @@
 02304_grouping_set_order_by
 02304_grouping_sets_with_rollup_cube
 02304_orc_arrow_parquet_string_as_string
+02306_part_types_profile_events
 02306_window_move_row_number_fix
 02307_join_get_array_null
 02310_generate_multi_columns_with_uuid
@@ -5558,6 +5561,7 @@
 03525_transform_null_in_subqeury_with_not_nullable_type
 03529_quantile_deterministic_ubsan
 03530_insert_into_distributed_different_types_sparseness
+03531_insert_removing_sparse_transform
 03532_divideOrNull_jit_crash
 03532_dynamic_column_inside_map_rollback
 03532_dynamic_flattened_serialization_bug
@@ -5977,6 +5981,7 @@
 03722_function_trim_ltrim_rtrim_alias
 03722_iceberg_hash_bug
 03722_json_compact_part_substreams_cache_bug
+03722_max_insert_block_size_bytes_client_row_format
 03722_normal_projection_key_columns
 03722_random_utf8_bug
 03723_incorrect_implicit_projection
@@ -10944,27 +10949,22 @@
 #   These pass through the real clickhouse-client and fail through the
 #   shim. Find the cause (AGENTS.md), then move each test to its group, or
 #   remove it with the reason when it is an environment cause.
-#   Tests: 26
+#   Tests: 21
 # 01030_storage_url_syntax  # [untriaged]
 # 01091_num_threads  # [untriaged]
 # 01101_literal_column_clash  # [untriaged]
 # 01286_constraints_on_default  # [untriaged]
-# 01413_rows_events  # [untriaged]
 # 01546_log_queries_min_query_duration_ms  # [untriaged]
 # 01547_query_log_current_database  # [untriaged]
 # 01553_settings_early_apply  # [untriaged]
 # 01656_test_query_log_factories_info  # [untriaged]
 # 01957_heredoc_more  # [untriaged]
-# 02187_insert_values_with_mv  # [untriaged]
 # 02210_processors_profile_log  # [untriaged]
-# 02306_part_types_profile_events  # [untriaged]
 # 02683_native_too_large_size  # [untriaged]
 # 02796_calculate_text_stack_trace  # [untriaged]
 # 02933_paste_join  # [untriaged]
 # 03229_async_insert_alter  # [untriaged]
 # 03312_line_numbers  # [untriaged]
-# 03531_insert_removing_sparse_transform  # [untriaged]
-# 03722_max_insert_block_size_bytes_client_row_format  # [untriaged]
 # 03813_max_query_size_overflow  # [untriaged]
 # 04049_primes_max_rows_to_read  # [untriaged]
 # 04101_variant_adaptor_propagate_exceptions  # [untriaged]
