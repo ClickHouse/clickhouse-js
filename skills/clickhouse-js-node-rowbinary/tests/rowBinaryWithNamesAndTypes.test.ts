@@ -52,6 +52,39 @@ describe("typeStringToReader (AST -> combinator fold)", () => {
     ]);
   });
 
+  it("accepts the case-insensitive type names the server accepts", async () => {
+    const s = await rowBinary("CAST(1.5 AS Decimal(9, 2))");
+    expect(typeStringToReader("decimal(9, 2)")(s)).toEqual([150n, 2]);
+    expect(s.pos).toBe(s.buf.length);
+    const b = await rowBinary("true");
+    expect(typeStringToReader("bool")(b)).toBe(true);
+    const d = await rowBinary("CAST('2026-01-02 03:04:05' AS DateTime('UTC'))");
+    expect(typeStringToReader("DATETIME('UTC')")(d)).toEqual(
+      new Date("2026-01-02T03:04:05Z"),
+    );
+  });
+
+  it("resolves type aliases like the server (BIGINT, TEXT, BOOLEAN, VARCHAR(n), ...)", async () => {
+    const i = await rowBinary("toInt64(7)");
+    expect(typeStringToReader("BIGINT")(i)).toBe(7n);
+    const t = await rowBinary("'abc'");
+    expect(typeStringToReader("text")(t)).toBe("abc");
+    const v = await rowBinary("CAST('abc' AS VARCHAR(255))");
+    expect(typeStringToReader("VARCHAR(255)")(v)).toBe("abc");
+    const f = await rowBinary("toFloat64(1.5)");
+    expect(typeStringToReader("DOUBLE PRECISION")(f)).toBe(1.5);
+    const u = await rowBinary("toUInt64(9)");
+    expect(typeStringToReader("BIGINT UNSIGNED")(u)).toBe(9n);
+    const a = await rowBinary("CAST(['x'] AS Array(String))");
+    expect(typeStringToReader("Array(TEXT)")(a)).toEqual(["x"]);
+    const n = await rowBinary("CAST(7 AS Nullable(Int64))");
+    expect(typeStringToReader("Nullable(BIGINT)")(n)).toBe(7n);
+  });
+
+  it("still rejects a case variant of a case-sensitive type name", () => {
+    expect(() => typeStringToReader("int64")).toThrow(RowBinaryTypeError);
+  });
+
   it("throws a typed RowBinaryTypeError (with typeString + position) for an unsupported type", () => {
     const type = "AggregateFunction(sum, UInt64)";
     let err: unknown;

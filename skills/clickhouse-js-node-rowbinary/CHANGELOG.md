@@ -13,6 +13,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- `typeStringToReader()`, `astToReader()` and `createTypeReaderCache()` now accept the case-insensitive type names and the type aliases that the server accepts, for example `decimal(9, 2)`, `DATETIME`, `bool`, `BOOLEAN`, `BIGINT`, `TEXT`, `VARCHAR(255)` and `DOUBLE PRECISION`, also inside `Nullable`, `Array`, `Map` and `Tuple`. Before, they threw `RowBinaryTypeError: unsupported RowBinary type`. Case-sensitive names such as `Int64` are still matched exactly. ([#1294])
+
+[#1294]: https://github.com/ClickHouse/clickhouse-js/issues/1294
+
 # 0.2.0
 
 ## New features
