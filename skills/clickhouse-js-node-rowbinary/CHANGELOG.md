@@ -13,6 +13,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- `readGeometry()` and `writeGeometry()` now handle the `MultiPoint` alternative of `Geometry` (discriminant 6, ClickHouse 26.8+), and there are new `readMultiPoint()` and `writeMultiPoint()`. `MultiPoint` columns now compile in `compileRowBinaryWithNamesAndTypes()` and `typeStringToReader()`. Before, a `Geometry` row holding a `MultiPoint` threw `RangeError: unknown Geometry discriminant 6`, and a `MultiPoint` column threw `RowBinaryTypeError: unsupported RowBinary type`. ([#1282])
+
+[#1282]: https://github.com/ClickHouse/clickhouse-js/issues/1282
+
 # 0.2.0
 
 ## New features

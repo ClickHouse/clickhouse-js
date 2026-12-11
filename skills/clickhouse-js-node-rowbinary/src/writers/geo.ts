@@ -43,6 +43,11 @@ export function writeLineString(sink: Sink, points: readonly Point[]): void {
   }
 }
 
+/** Write a `MultiPoint`: `Array(Point)` (identical wire to a `Ring`). Inverse of `readMultiPoint`. */
+export function writeMultiPoint(sink: Sink, points: readonly Point[]): void {
+  writeRing(sink, points);
+}
+
 /** Write a `Polygon`: `Array(Ring)` — outer ring first, then holes. Inverse of `readPolygon`. */
 export function writePolygon(sink: Sink, rings: readonly Point[][]): void {
   writeUVarint(sink, rings.length);
@@ -76,7 +81,8 @@ export function writeMultiPolygon(
  * type it is via the discriminant.
  *
  * Discriminants (sorted by type name): LineString(0), MultiLineString(1),
- * MultiPolygon(2), Point(3), Polygon(4), Ring(5); `0xFF` = NULL.
+ * MultiPolygon(2), Point(3), Polygon(4), Ring(5); `0xFF` = NULL. MultiPoint
+ * (ClickHouse 26.8+) is appended as 6.
  */
 export type GeometryValue =
   readonly [discriminant: number, value: unknown] | null;
@@ -116,6 +122,9 @@ export const writeGeometry: Writer<GeometryValue> = (sink, value) => {
     case 5:
       writeUInt8(sink, discriminant);
       return writeRing(sink, geo as Point[]);
+    case 6:
+      writeUInt8(sink, discriminant);
+      return writeMultiPoint(sink, geo as Point[]);
     default:
       throw new RangeError(
         `RowBinary: unknown Geometry discriminant ${discriminant}`,
