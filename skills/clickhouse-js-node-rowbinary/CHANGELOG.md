@@ -5,13 +5,15 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
-# 0.2.1
+# 0.2.2
 
 ## Bug fixes
 
-- Read `Decimal(P, S)` values with precision 77–153 as 64-byte signed integers. This keeps RowBinary rows and following columns in sync on ClickHouse 26.12. ([#1349])
+- Read `Decimal(P, S)` values with precision 77–153 and `Decimal512(S)` as 64-byte signed integers. This keeps RowBinary rows and following columns in sync on ClickHouse 26.12. ([#1349])
 
 [#1349]: https://github.com/ClickHouse/clickhouse-js/pull/1349
+
+# 0.2.1
 
 ## Migration Notes
 

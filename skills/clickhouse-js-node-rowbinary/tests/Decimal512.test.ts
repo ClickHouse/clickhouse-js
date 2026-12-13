@@ -235,4 +235,31 @@ describe("Decimal precision and wire width", () => {
     expect(compiled.readRows(state)).toEqual([]);
     expect(state.pos).toBe(state.buf.length);
   });
+
+  it("reads the explicit Decimal512 spelling with its scale", () => {
+    const state = new Cursor(Buffer.from("64" + "00".repeat(63), "hex"));
+    expect(typeStringToReader("Decimal512(2)")(state)).toEqual([100n, 2]);
+    expect(state.pos).toBe(64);
+  });
+
+  it("keeps distinct interior words and a following column in order", () => {
+    const state = new Cursor(
+      Buffer.from(
+        "0700000000000000" +
+          "000000000000000000000000000000000000000000000000" +
+          "0300000000000000" +
+          "0500000000000000" +
+          "00000000000000000000000000000000" +
+          "09000000",
+        "hex",
+      ),
+    );
+    expect(typeStringToReader("Decimal(100, 0)")(state)).toEqual([
+      10679935179604550412322484798559709159284235566809327573295017993108020321021575502138549823602695n,
+      0,
+    ]);
+    expect(state.pos).toBe(64);
+    expect(readInt32(state)).toBe(9);
+    expect(state.pos).toBe(state.buf.length);
+  });
 });

@@ -188,6 +188,8 @@ function dataTypeReader(node: Node): Reader<unknown> {
       return readDecimal128(literalInt(requireArg(node, 0)));
     case "Decimal256":
       return readDecimal256(literalInt(requireArg(node, 0)));
+    case "Decimal512":
+      return readDecimal512(literalInt(requireArg(node, 0)));
     // A bare `Enum8`/`Enum16` (no explicit values — only reachable from a
     // hand-written type string) has no names to resolve, so the reader falls
     // back to the stringified underlying int.
