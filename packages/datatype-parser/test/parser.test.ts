@@ -110,6 +110,25 @@ describe("parseDataType", () => {
     });
   });
 
+  it.each([
+    { code: 0x1f, keepSlash: false },
+    { code: 0x20, keepSlash: true },
+    { code: 0x7f, keepSlash: true },
+  ])(
+    "handles a backslash before ASCII code $code in labels and identifiers",
+    ({ code, keepSlash }) => {
+      const char = String.fromCharCode(code);
+      const input = `a\\${char}b`;
+      const name = keepSlash ? input : `a${char}b`;
+      expect(json(`Enum8('${input}' = 1)`)).toMatchObject({
+        values: [{ name, value: 1 }],
+      });
+      expect(json(`Tuple("${input}" Int8)`)).toMatchObject({
+        element_names: [name],
+      });
+    },
+  );
+
   it("uses the same escape rules for quoted tuple field names", () => {
     expect(json('Tuple(`a\\zb` Int8, "x\\Ny" Int8)')).toMatchObject({
       element_names: ["a\\zb", "xy"],
