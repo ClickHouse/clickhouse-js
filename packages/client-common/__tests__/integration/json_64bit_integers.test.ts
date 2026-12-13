@@ -78,12 +78,13 @@ describe("64-bit and wider integers in JSON formats", () => {
       format: "JSONEachRow",
     });
     const [row] = await rs.json<{ compatibility: string }>();
-    const match = row?.compatibility.match(/^(\d+)\.(\d+)/);
+    // The value can also be a major version only, for example '24'.
+    const match = row?.compatibility.match(/^(\d+)(?:\.(\d+))?/);
     if (!match) {
       return false;
     }
     const major = Number(match[1]);
-    const minor = Number(match[2]);
+    const minor = Number(match[2] ?? 0);
     return major < 25 || (major === 25 && minor < 8);
   }
 
