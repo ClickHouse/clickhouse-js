@@ -77,11 +77,14 @@ If using TypeScript, version [4.5](https://www.typescriptlang.org/docs/handbook/
 
 ## Compatibility with ClickHouse
 
-| Client version | ClickHouse |
-| -------------- | ---------- |
-| 1.12.0+        | 24.8+      |
+Each client release supports the ClickHouse versions that get security updates on its release date. The [ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support) gives these versions. The CI of this repository tests them, and also the `head` and `latest` builds of ClickHouse.
 
-The client may work with older versions too; however, this is best-effort support and is not guaranteed.
+| Client version  | ClickHouse                     |
+| --------------- | ------------------------------ |
+| 1.26.x          | 26.3, 26.8, 26.9, 26.10, 26.11 |
+| 1.12.0 – 1.25.x | 24.8+                          |
+
+Other ClickHouse versions may work too; however, this is best-effort support and is not guaranteed. For a ClickHouse version that is newer than your client release, use the latest client release.
 
 ## Quick start
 
