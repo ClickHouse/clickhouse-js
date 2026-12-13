@@ -14,9 +14,9 @@
 
 ## Bug fixes
 
-- Preserve backslashes in unknown escapes such as `\z` so that distinct enum labels and quoted names stay distinct. Decode `\e` as the escape character and `\N` as an empty string. ([#1306])
+- Preserve backslashes in unknown escapes such as `\z` so that distinct enum labels and quoted names stay distinct. Decode `\e` as the escape character and `\N` as an empty string. ([#1369])
 
-[#1306]: https://github.com/ClickHouse/clickhouse-js/issues/1306
+[#1369]: https://github.com/ClickHouse/clickhouse-js/pull/1369
 
 # 0.1.3
 
