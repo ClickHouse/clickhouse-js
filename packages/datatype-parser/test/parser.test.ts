@@ -86,6 +86,36 @@ describe("parseDataType", () => {
     expect("element_names" in v).toBe(false);
   });
 
+  it("preserves unknown escapes so distinct enum labels stay distinct", () => {
+    expect(
+      json(String.raw`Enum8('a\zb' = 1, 'azb' = 2, '100\%\_' = 3)`),
+    ).toMatchObject({
+      values: [
+        { name: "a\\zb", value: 1 },
+        { name: "azb", value: 2 },
+        { name: "100\\%\\_", value: 3 },
+      ],
+    });
+  });
+
+  it("decodes ClickHouse escapes in quoted strings", () => {
+    expect(
+      json(String.raw`Enum16('x\ey' = 1, 'a\Nb' = 2, 'a\/b\=c\\d' = 3)`),
+    ).toMatchObject({
+      values: [
+        { name: "x\x1by", value: 1 },
+        { name: "ab", value: 2 },
+        { name: "a/b=c\\d", value: 3 },
+      ],
+    });
+  });
+
+  it("uses the same escape rules for quoted tuple field names", () => {
+    expect(json('Tuple(`a\\zb` Int8, "x\\Ny" Int8)')).toMatchObject({
+      element_names: ["a\\zb", "xy"],
+    });
+  });
+
   it("Dynamic(max_types = 5) parses to an equals Function argument", () => {
     expect(json("Dynamic(max_types = 5)")).toEqual({
       type: "DataType",
