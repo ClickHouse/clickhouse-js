@@ -132,28 +132,37 @@ jobs:
         # The Cloud service idles when nobody uses it, and its wake-up can take
         # longer than the 30 s request timeout of the Cloud example. Ping it
         # until it answers, as wakeUpPing() does before the Cloud integration
-        # tests (packages/client-common/__tests__/utils/client.ts). PRs do not
-        # run the Cloud example (see "Run examples").
+        # tests (packages/client-common/__tests__/utils/client.ts). The step
+        # runs only when the Cloud example runs (see "Run examples"). When the
+        # service does not answer, the examples still run, and the Cloud
+        # example reports the error.
         if: github.event_name != 'pull_request'
+        continue-on-error: true
         env:
           CLICKHOUSE_CLOUD_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
+          CLICKHOUSE_CLOUD_PASSWORD_SET: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD != '' }}
         run: |
-          if [ -z "$CLICKHOUSE_CLOUD_HOST" ]; then
-            echo "The ClickHouse Cloud host is not set: nothing to wake up."
+          if [ -z "$CLICKHOUSE_CLOUD_HOST" ] || [ "$CLICKHOUSE_CLOUD_PASSWORD_SET" != true ]; then
+            echo "The ClickHouse Cloud credentials are not set: nothing to wake up."
             exit 0
           fi
           deadline=$((SECONDS + 300))
           attempt=1
-          until curl --silent --show-error --fail --max-time 10 --output /dev/null "https://${CLICKHOUSE_CLOUD_HOST}/ping"; do
-            if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::The ClickHouse Cloud service did not answer /ping in 300 s."
-              exit 1
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            remaining=$((deadline - SECONDS))
+            status=$(curl --silent --show-error --max-time $((remaining < 10 ? remaining : 10)) \
+              --output /dev/null --write-out "%{http_code}" \
+              "https://${CLICKHOUSE_CLOUD_HOST}/ping" || true)
+            if [ "$status" = 200 ]; then
+              echo "The ClickHouse Cloud service answers /ping."
+              exit 0
             fi
-            echo "The ClickHouse Cloud service is still waking up (attempt ${attempt})."
+            echo "The ClickHouse Cloud service is still waking up (attempt ${attempt}, HTTP status ${status})."
             attempt=$((attempt + 1))
             sleep 5
           done
-          echo "The ClickHouse Cloud service answers /ping."
+          echo "::error::The ClickHouse Cloud service did not answer /ping with HTTP 200 in 300 s."
+          exit 1
 
       - name: Run examples
         # The ClickHouse Cloud example only runs after a merge or manually, as
