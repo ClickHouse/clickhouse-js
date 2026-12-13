@@ -148,12 +148,10 @@ jobs:
           fi
           deadline=$((SECONDS + 300))
           attempt=1
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            remaining=$((deadline - SECONDS))
-            status=$(curl --silent --show-error --max-time $((remaining < 10 ? remaining : 10)) \
+          while remaining=$((deadline - SECONDS)); [ "$remaining" -gt 0 ]; do
+            if status=$(curl --silent --show-error --max-time $((remaining < 10 ? remaining : 10)) \
               --output /dev/null --write-out "%{http_code}" \
-              "https://${CLICKHOUSE_CLOUD_HOST}/ping" || true)
-            if [ "$status" = 200 ]; then
+              "https://${CLICKHOUSE_CLOUD_HOST}/ping") && [ "$status" = 200 ]; then
               echo "The ClickHouse Cloud service answers /ping."
               exit 0
             fi
