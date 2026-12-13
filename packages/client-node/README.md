@@ -32,8 +32,8 @@ Node.js releases.
 The Post-quantum TLS column gives the official Node.js builds that offer the
 hybrid post-quantum key exchange `X25519MLKEM768` by default. The OpenSSL library
 of the Node.js runtime, not the client, decides which key exchanges the client
-offers, and only OpenSSL 3.5 or later offers this one. To see the version, run
-`node -p process.versions.openssl`.
+offers, and only OpenSSL 3.5 or later offers this one. To see the OpenSSL
+version, run `node -p process.versions.openssl`.
 
 If using TypeScript, version
 [4.5](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-5.html)
