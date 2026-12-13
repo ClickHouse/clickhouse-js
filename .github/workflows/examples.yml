@@ -128,6 +128,33 @@ jobs:
           docker exec clickhouse-js-clickhouse-server clickhouse-client --query "SELECT 1"
           sleep 8
 
+      - name: Wake up the ClickHouse Cloud service
+        # The Cloud service idles when nobody uses it, and its wake-up can take
+        # longer than the 30 s request timeout of the Cloud example. Ping it
+        # until it answers, as wakeUpPing() does before the Cloud integration
+        # tests (packages/client-common/__tests__/utils/client.ts). PRs do not
+        # run the Cloud example (see "Run examples").
+        if: github.event_name != 'pull_request'
+        env:
+          CLICKHOUSE_CLOUD_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
+        run: |
+          if [ -z "$CLICKHOUSE_CLOUD_HOST" ]; then
+            echo "The ClickHouse Cloud host is not set: nothing to wake up."
+            exit 0
+          fi
+          deadline=$((SECONDS + 300))
+          attempt=1
+          until curl --silent --show-error --fail --max-time 10 --output /dev/null "https://${CLICKHOUSE_CLOUD_HOST}/ping"; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::The ClickHouse Cloud service did not answer /ping in 300 s."
+              exit 1
+            fi
+            echo "The ClickHouse Cloud service is still waking up (attempt ${attempt})."
+            attempt=$((attempt + 1))
+            sleep 5
+          done
+          echo "The ClickHouse Cloud service answers /ping."
+
       - name: Run examples
         # The ClickHouse Cloud example only runs after a merge or manually, as
         # in tests-cloud.yml: the Cloud service is shared and has limits. On PRs
