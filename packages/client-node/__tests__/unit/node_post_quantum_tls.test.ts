@@ -119,8 +119,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
           },
         );
         socket.on("error", resolve);
-        // A handshake that stalls closes the socket, so that the test and
-        // server.close() end.
+        // A handshake that stalls fails after 5 s, so that the test ends.
         socket.setTimeout(5_000, () =>
           socket.destroy(new Error("TLS handshake timed out")),
         );
