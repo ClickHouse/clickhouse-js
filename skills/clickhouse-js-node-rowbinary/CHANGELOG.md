@@ -5,6 +5,12 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.2.2
+
+## Bug fixes
+
+- Preserve the declared order of named `Tuple` and `Nested` fields when compiling textual schemas or binary `Dynamic` type metadata. Integer field names no longer cause values to be decoded under the wrong field.
+
 # 0.2.1
 
 ## Migration Notes
