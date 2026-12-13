@@ -125,6 +125,18 @@ client-node and client-web changelogs.)
 - If it's wrong, **fix it in a small separate PR to `main` and merge it quickly**
   before bumping — do not bundle the changelog fix into the bump PR.
 
+### Step 1b — Add the release to the ClickHouse compatibility table
+
+For a minor or major release of `@clickhouse/client` or `@clickhouse/client-web`,
+add a row for the new version (`<major>.<minor>.x`) at the top of the
+"Compatibility with ClickHouse" table in `README.md`,
+`packages/client-node/README.md`, `packages/client-web/README.md` (the npm
+pages) and `docs/clickhouse-docs/index.mdx`. Its ClickHouse versions are the
+versions that get security updates on the release day: the rows with ✔️ in
+[`SECURITY.md`](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support).
+Make this change in a small PR to `main` before the bump. A patch release adds
+no row: the `x` row covers it.
+
 ### Step 2 — Bump the version (opens a PR to `main`)
 
 Dispatch the `bump-version` workflow. It bumps the selected package's
@@ -291,7 +303,8 @@ ship (see "Decide on the two clients" above). Both packages then ship from the
 same tested `release` commit, with one release PR:
 
 1. **Changelogs:** do Step 1 for both `packages/client-node/CHANGELOG.md` and
-   `packages/client-web/CHANGELOG.md`.
+   `packages/client-web/CHANGELOG.md`. For a minor or major release, also do
+   Step 1b: one row covers both clients.
 2. **Bumps:** `bump-version.yml` bumps one package for each run. Dispatch it one
    time for each client, then merge both bump PRs into `main`. The bump PRs are
    opened by the workflow, so they do not start the full CI. Make sure that the
@@ -376,7 +389,7 @@ Same as Part A, Step 6, using the standalone tag (`datatype-parser-v<ver>` /
 **Client packages:**
 
 0. Decide on both clients: compare `main` with each client's last tag and changelog. If both must ship, follow "Releasing both clients together".
-1. Verify/fix the top section of the package's own `CHANGELOG.md` (e.g. `packages/client-node/CHANGELOG.md`) on `main` (quick PR if wrong).
+1. Verify/fix the top section of the package's own `CHANGELOG.md` (e.g. `packages/client-node/CHANGELOG.md`) on `main` (quick PR if wrong). For a minor or major release, add its row to the ClickHouse compatibility table in `README.md`, both package READMEs and `docs/clickhouse-docs/index.mdx` (Step 1b).
 2. `gh workflow run bump-version.yml --ref main -f package=… -f bump_type=…` → review & merge the bump PR to `main`.
 3. `gh pr create --base release --head main` → review the whole release PR → merge with a merge commit.
 4. Auto `head` publish (per-package `publish-client*.yml`, path-scoped) + e2e on push to `release` → **approve** at `npm-publish` only the packages you release (cancel the others), poll until e2e completes. (If e2e fails: retag the bad build to `debugging`, fix forward.)
