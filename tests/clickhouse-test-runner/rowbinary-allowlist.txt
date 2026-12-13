@@ -10372,12 +10372,16 @@
 # [rowbinary-unsupported-types] client: @clickhouse/rowbinary cannot read some column types
 #   The dynamic header-to-reader path throws for Tuple() (no elements),
 #   JSON with typed paths or arguments (JSON(a UInt32), JSON(max_dynamic_paths=N)),
-#   SimpleAggregateFunction(...) and AggregateFunction(...).
+#   SimpleAggregateFunction(...), AggregateFunction(...) and MultiPoint.
 #   Reproduction:
 #     SELECT CAST(1, 'SimpleAggregateFunction(sum, UInt64)') FORMAT RowBinaryWithNamesAndTypes
 #     -- decode with @clickhouse/rowbinary: 'SimpleAggregateFunction is not supported by this parser'
 #     SELECT ()::Tuple() FORMAT RowBinaryWithNamesAndTypes  -- 'unsupported RowBinary type: Tuple'
-#   Issue: not filed yet
+#     SELECT CAST([(1, 2), (3, 4)] AS MultiPoint) FORMAT RowBinaryWithNamesAndTypes
+#     -- 'unsupported RowBinary type: MultiPoint'
+#   Issue: https://github.com/ClickHouse/clickhouse-js/issues/1281 (JSON, SimpleAggregateFunction, AggregateFunction)
+#          https://github.com/ClickHouse/clickhouse-js/issues/1000 (Tuple())
+#          https://github.com/ClickHouse/clickhouse-js/issues/1282 (MultiPoint)
 #   Tests: 128
 # 00915_simple_aggregate_function  # [rowbinary-unsupported-types]
 # 00915_simple_aggregate_function_summing_merge_tree  # [rowbinary-unsupported-types]
@@ -10748,7 +10752,7 @@
 #   Reproduction:
 #     -- see 04837_geometry_discriminators_row_binary: readGeometry throws
 #     -- 'RowBinary: unknown Geometry discriminant N'
-#   Issue: not filed yet
+#   Issue: https://github.com/ClickHouse/clickhouse-js/issues/1282
 #   Tests: 2
 # 04510_geojson_multipoint  # [rowbinary-geometry-discriminant]
 # 04837_geometry_discriminators_row_binary  # [rowbinary-geometry-discriminant]

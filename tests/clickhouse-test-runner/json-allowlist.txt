@@ -10714,7 +10714,7 @@
 #   Reproduction:
 #     parseDataType('SimpleAggregateFunction(sum, UInt64)')
 #     -- error: 'SimpleAggregateFunction is not supported by this parser'
-#   Issue: not filed yet
+#   Issue: https://github.com/ClickHouse/clickhouse-js/issues/1281
 #   Tests: 105
 # 00915_simple_aggregate_function  # [datatype-parser-unsupported-types]
 # 00915_simple_aggregate_function_summing_merge_tree  # [datatype-parser-unsupported-types]
