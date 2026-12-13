@@ -302,7 +302,8 @@ ship (see "Decide on the two clients" above). Both packages then ship from the
 same tested `release` commit, with one release PR:
 
 1. **Changelogs:** do Step 1 for both `packages/client-node/CHANGELOG.md` and
-   `packages/client-web/CHANGELOG.md`.
+   `packages/client-web/CHANGELOG.md`. For a minor or major release, also do
+   Step 1b: one row covers both clients.
 2. **Bumps:** `bump-version.yml` bumps one package for each run. Dispatch it one
    time for each client, then merge both bump PRs into `main`. The bump PRs are
    opened by the workflow, so they do not start the full CI. Make sure that the
