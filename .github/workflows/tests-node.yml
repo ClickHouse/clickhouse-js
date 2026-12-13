@@ -73,6 +73,10 @@ jobs:
         run: |
           npm run build
 
+      - name: Run clickhouse-test-runner unit tests
+        run: |
+          npm --workspace=@clickhouse/clickhouse-test-runner test
+
       - name: Typecheck
         run: |
           npm run typecheck
