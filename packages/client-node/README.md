@@ -23,11 +23,16 @@ Node.js must be available in the environment to run the client. The client is
 compatible with all the [maintained](https://github.com/nodejs/release#readme)
 Node.js releases.
 
-| Node.js version | Supported? |
-| --------------- | ---------- |
-| 26.x            | ✔          |
-| 24.x            | ✔          |
-| 22.x            | ✔          |
+| Node.js version | Supported? | Post-quantum TLS |
+| --------------- | ---------- | ---------------- |
+| 26.x            | ✔          | All releases     |
+| 24.x            | ✔          | 24.5.0 or later  |
+| 22.x            | ✔          | 22.20.0 or later |
+
+Post-quantum TLS is the hybrid key exchange `X25519MLKEM768`. The OpenSSL
+library of the Node.js runtime chooses the key exchange, not the client. It must
+be OpenSSL 3.5 or later: the official Node.js builds of the releases in the
+Post-quantum TLS column have it. To see the version, run `node -p process.versions.openssl`.
 
 If using TypeScript, version
 [4.5](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-5.html)
