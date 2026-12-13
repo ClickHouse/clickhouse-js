@@ -3,9 +3,7 @@ import * as fs from "node:fs";
 import Https from "node:https";
 import type { AddressInfo } from "node:net";
 import Tls from "node:tls";
-import type Stream from "stream";
-import type { ClickHouseClient } from "@clickhouse/client-common";
-import { createClient } from "../../src";
+import { createClient, type ClickHouseClient } from "../../src";
 
 // A self-signed certificate for localhost and 127.0.0.1. To make a new one:
 // openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
@@ -19,8 +17,10 @@ const key = fs.readFileSync(`${certsPath}/localhost.key`);
 // The client does not set the TLS groups: it offers the default groups of the
 // OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
 // the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and 24.5+).
+// Bun reports a fixed OpenSSL version (1.1.0), so the hybrid cases are skipped
+// there too.
 function isMLKEMSupported(): boolean {
-  const [major, minor] = (process.versions.openssl ?? "")
+  const [major = 0, minor = 0] = (process.versions.openssl ?? "")
     .split(".")
     .map((part) => parseInt(part, 10));
   return major > 3 || (major === 3 && minor >= 5);
@@ -28,7 +28,7 @@ function isMLKEMSupported(): boolean {
 
 describe("[Node.js] TLS 1.3 key exchange", () => {
   let server: Https.Server | undefined;
-  let client: ClickHouseClient<Stream.Readable> | undefined;
+  let client: ClickHouseClient | undefined;
 
   afterEach(async () => {
     await client?.close();
@@ -63,12 +63,23 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     return (s.address() as AddressInfo).port;
   }
 
-  function createTlsClient(port: number): ClickHouseClient<Stream.Readable> {
+  function createTlsClient(port: number): ClickHouseClient {
     client = createClient({
       url: `https://127.0.0.1:${port}`,
       tls: { ca_cert: cert },
     });
     return client;
+  }
+
+  // Resolves with undefined when the server reports no TLS error in time.
+  function nextTlsClientError(s: Https.Server): Promise<Error | undefined> {
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(undefined), 5_000);
+      s.once("tlsClientError", (err: Error) => {
+        clearTimeout(timer);
+        resolve(err);
+      });
+    });
   }
 
   it.skipIf(!isMLKEMSupported())(
@@ -85,9 +96,8 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     "should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768",
     async () => {
       const port = await startServer("X25519MLKEM768");
-      const serverError = new Promise<Error>((resolve) =>
-        server?.once("tlsClientError", resolve),
-      );
+      // SAFETY: startServer sets the server
+      const serverError = nextTlsClientError(server!);
       const clientError = await new Promise<Error | undefined>((resolve) => {
         const socket = Tls.connect(
           { host: "127.0.0.1", port, ca: cert, ecdhCurve: "X25519" },
