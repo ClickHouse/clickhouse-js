@@ -158,3 +158,47 @@ describe("parseDataType", () => {
     expect(out).toContain('"value": 1e3');
   });
 });
+
+describe("`==` is read as `=`", () => {
+  it("in an Enum value", () => {
+    expect(json("Enum8('a' = 1, 'b' == 3)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "a", value: 1 },
+        { name: "b", value: 3 },
+      ],
+    });
+  });
+
+  it("with no spaces around it", () => {
+    const v = json("Enum16('a'==-2, 'b' == 3)") as { values: unknown };
+    expect(v.values).toEqual([
+      { name: "a", value: -2 },
+      { name: "b", value: 3 },
+    ]);
+  });
+
+  it("inside a wrapper", () => {
+    const v = json("Array(Nullable(Enum8('x' == 1)))") as { name: string };
+    expect(v.name).toBe("Array");
+  });
+
+  it("in Dynamic(max_types == 3)", () => {
+    expect(json("Dynamic(max_types == 3)")).toEqual({
+      type: "DataType",
+      name: "Dynamic",
+      arguments: [
+        {
+          type: "Function",
+          name: "equals",
+          is_operator: true,
+          arguments: [
+            { type: "Identifier", name: "max_types" },
+            { type: "Literal", value_type: "UInt64", value: "3" },
+          ],
+        },
+      ],
+    });
+  });
+});
