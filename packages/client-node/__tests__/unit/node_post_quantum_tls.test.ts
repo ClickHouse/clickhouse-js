@@ -17,8 +17,9 @@ const key = fs.readFileSync(`${certsPath}/localhost.key`);
 // The client does not set the TLS groups: it offers the default groups of the
 // OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
 // the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and 24.5+).
-// Bun reports a fixed OpenSSL version (1.1.0), so the hybrid cases are skipped
-// there too.
+// Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
+// check also skips the hybrid cases on Bun. (Bun's https server also emits no
+// tlsClientError event, which the refusal case below needs.)
 function isMLKEMSupported(): boolean {
   const [major = 0, minor = 0] = (process.versions.openssl ?? "")
     .split(".")
@@ -96,7 +97,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     "should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768",
     async () => {
       const port = await startServer("X25519MLKEM768");
-      // SAFETY: startServer sets the server
+      // SAFETY: the startServer call above assigns server
       const serverError = nextTlsClientError(server!);
       const clientError = await new Promise<Error | undefined>((resolve) => {
         const socket = Tls.connect(
