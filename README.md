@@ -71,7 +71,7 @@ Node.js must be available in the environment to run the Node.js client. The clie
 | 24.x            | ✔          | 24.5.0 or later  |
 | 22.x            | ✔          | 22.20.0 or later |
 
-Post-quantum TLS is the hybrid key exchange `X25519MLKEM768`. The OpenSSL library of the Node.js runtime chooses the key exchange, not the client. It must be OpenSSL 3.5 or later: the official Node.js builds of the releases in the Post-quantum TLS column have it. To see the version, run `node -p process.versions.openssl`.
+The Post-quantum TLS column gives the official Node.js builds that offer the hybrid post-quantum key exchange `X25519MLKEM768` by default. The OpenSSL library of the Node.js runtime, not the client, decides which key exchanges the client offers, and only OpenSSL 3.5 or later offers this one. To see the version, run `node -p process.versions.openssl`.
 
 ### TypeScript
 

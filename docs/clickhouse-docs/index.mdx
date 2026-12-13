@@ -1160,19 +1160,22 @@ const client = createClient({
 ```
 
 For the client certificate, use an ECDSA key on the P-384 curve, or an RSA key of 3072 bits or more.
+These are classical keys: the key type does not make the client authentication post-quantum.
 For example, this command makes a P-384 key and a certificate request for it:
 
 ```sh
-openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout client.key -out client.csr
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout client.key -out client.csr -subj "/CN=<username>"
 ```
+
+Your CA signs the request. ClickHouse maps the certificate to a user, for example by the common name (`CN`) in the `ssl_certificates` section of the user.
 
 See full examples for [basic](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/security/basic_tls.ts) and [mutual](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/security/mutual_tls.ts) TLS in the repository.
 
 ### Post-quantum TLS {#post-quantum-tls}
 
-The client does not choose the TLS key exchange. For the Node.js client, the OpenSSL library of the Node.js runtime chooses it.
+The client does not choose the TLS key exchange. For the Node.js client, the OpenSSL library of the Node.js runtime decides which key exchanges the client offers, and the server selects one of them.
 With OpenSSL 3.5 or later, Node.js offers the hybrid post-quantum key exchange `X25519MLKEM768` first in TLS 1.3, and no client configuration is necessary.
-For the web client, the browser or the runtime chooses the key exchange.
+For the web client, the browser or the runtime decides which key exchanges it offers.
 
 The official Node.js builds have OpenSSL 3.5 or later in these releases:
 
@@ -1195,6 +1198,7 @@ A server that requires `X25519MLKEM768` refuses a client that has OpenSSL before
 For the server side, and for how to see the key exchange of a connection, see [Does ClickHouse use post-quantum cryptography?](https://clickhouse.com/docs/resources/support-center/knowledge-base/general-faqs/post-quantum-cryptography).
 
 A [custom HTTPS agent](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) with the `ecdhCurve` option offers only the groups in that option. To keep post-quantum TLS, include `X25519MLKEM768` in it.
+Of the hybrid groups, Node.js offers only `X25519MLKEM768` by default. For a server that requires another hybrid group, for example `SecP384r1MLKEM1024`, add that group to `ecdhCurve` (for example, `SecP384r1MLKEM1024:X25519MLKEM768:X25519`).
 
 ### Keep-alive configuration (Node.js only) {#keep-alive-configuration-nodejs-only}
 
