@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { once } from "node:events";
 import * as fs from "node:fs";
 import Https from "node:https";
 import type { AddressInfo } from "node:net";
@@ -32,21 +33,25 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   let client: ClickHouseClient | undefined;
 
   afterEach(async () => {
-    await client?.close();
+    const c = client;
+    const s = server;
     client = undefined;
-    if (server !== undefined) {
-      const s = server;
-      server = undefined;
-      await new Promise<void>((resolve, reject) =>
-        s.close((err) => (err ? reject(err) : resolve())),
-      );
+    server = undefined;
+    try {
+      await c?.close();
+    } finally {
+      if (s !== undefined) {
+        await new Promise<void>((resolve, reject) =>
+          s.close((err) => (err ? reject(err) : resolve())),
+        );
+      }
     }
   });
 
   // The server accepts only TLS 1.3 and the given group, so that the
   // handshake completes only if the client offers this group.
-  async function startServer(ecdhCurve: string): Promise<number> {
-    server = Https.createServer(
+  async function startServer(ecdhCurve: string): Promise<Https.Server> {
+    const s = Https.createServer(
       {
         cert,
         key,
@@ -59,14 +64,21 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         res.end("Ok.\n");
       },
     );
-    const s = server;
-    await new Promise<void>((resolve) => s.listen(0, "127.0.0.1", resolve));
+    s.listen(0, "127.0.0.1");
+    // once() rejects if the server emits "error" (a failed bind) first.
+    await once(s, "listening");
+    server = s;
+    return s;
+  }
+
+  function portOf(s: Https.Server): number {
+    // SAFETY: startServer listens on a TCP address, so address() is an AddressInfo
     return (s.address() as AddressInfo).port;
   }
 
-  function createTlsClient(port: number): ClickHouseClient {
+  function createTlsClient(s: Https.Server): ClickHouseClient {
     client = createClient({
-      url: `https://127.0.0.1:${port}`,
+      url: `https://127.0.0.1:${portOf(s)}`,
       tls: { ca_cert: cert },
     });
     return client;
@@ -86,8 +98,8 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   it.skipIf(!isMLKEMSupported())(
     "should connect to a server that accepts only X25519MLKEM768",
     async () => {
-      const port = await startServer("X25519MLKEM768");
-      expect(await createTlsClient(port).ping()).toEqual({ success: true });
+      const s = await startServer("X25519MLKEM768");
+      expect(await createTlsClient(s).ping()).toEqual({ success: true });
     },
   );
 
@@ -96,18 +108,22 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   it.skipIf(!isMLKEMSupported())(
     "should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768",
     async () => {
-      const port = await startServer("X25519MLKEM768");
-      // SAFETY: the startServer call above assigns server
-      const serverError = nextTlsClientError(server!);
+      const s = await startServer("X25519MLKEM768");
+      const serverError = nextTlsClientError(s);
       const clientError = await new Promise<Error | undefined>((resolve) => {
         const socket = Tls.connect(
-          { host: "127.0.0.1", port, ca: cert, ecdhCurve: "X25519" },
+          { host: "127.0.0.1", port: portOf(s), ca: cert, ecdhCurve: "X25519" },
           () => {
             socket.end();
             resolve(undefined);
           },
         );
         socket.on("error", resolve);
+        // A handshake that stalls closes the socket, so that the test and
+        // server.close() end.
+        socket.setTimeout(5_000, () =>
+          socket.destroy(new Error("TLS handshake timed out")),
+        );
       });
       expect(clientError).toBeInstanceOf(Error);
       expect(await serverError).toEqual(
@@ -117,7 +133,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   );
 
   it("should connect to a server that accepts only X25519", async () => {
-    const port = await startServer("X25519");
-    expect(await createTlsClient(port).ping()).toEqual({ success: true });
+    const s = await startServer("X25519");
+    expect(await createTlsClient(s).ping()).toEqual({ success: true });
   });
 });
