@@ -63,9 +63,11 @@ it.
   got, or a cleanup promise that nobody awaits (#1087). A test that adds its
   own `'error'` listener can hide this. Not a finding: a test helper started
   without `await` on purpose, so that its rejection fails the run.
-  `ResultSet.close()` is safe in every state: before and after a consumer, and a
-  second time. It does not throw, and it does not add a listener on each call
-  (#638, #767, #1087).
+  The Node.js `ResultSet.close()` is safe in every state: before and after a
+  consumer, and a second time. It does not throw, and it does not add a
+  listener on each call (#638, #767, #1087). The Web `ResultSet.close()`
+  rejects with "Stream has been already consumed" after a consumer and on a
+  second call (`markAsConsumed()` in `packages/client-web/src/result_set.ts`).
 - A3. **Errors after HTTP 200.** The server can send rows and then an exception in
   the body, marked with the tag from `x-clickhouse-exception-tag`
   (`EXCEPTION_TAG_HEADER_NAME`). With `http_write_exception_in_output_format`
