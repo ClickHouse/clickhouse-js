@@ -52,7 +52,7 @@ the report.
   - client code: the unit tests of the changed packages, then the
     integration tests;
   - types only: `npm run typecheck`, and read the types of changed test files
-    (`typecheck` checks only `src/`);
+    (in the client packages, `typecheck` checks only `src/`);
   - CI workflows, scripts or the test harness: run the changed script or a
     dry run of it, and the harness's own tests. Do not run the client
     integration suites for them.
@@ -65,8 +65,9 @@ the report.
   `node_modules/@clickhouse/` would point to the new code. Do not use
   `git stash`.
   When the change has no test, write a small probe test. Vitest runs only
-  the files under `packages/<pkg>/__tests__/` (see the package's
-  `vitest.config.ts`), so put the probe there, with a name such as
+  the files that the package's `vitest.config.ts` includes
+  (`packages/<pkg>/__tests__/` in the client packages, `test/` in
+  `packages/datatype-parser`), so put the probe there, with a name such as
   `zz_probe.test.ts`, in the base worktree and in the review checkout. Run it
   by name on both, and delete it before step 4, so that no reviewer sees it as
   part of the change.
