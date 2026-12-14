@@ -184,6 +184,21 @@ describe("`==` is read as `=`", () => {
     expect(v.name).toBe("Array");
   });
 
+  /// The server refuses a tripled `=` and a spaced `= =`, so the parser must
+  /// too: only the doubled form is one Equals token.
+  for (const typeStr of [
+    "Enum8('a' === 1)",
+    "Enum16('a'=='b' = = 3)",
+    "Dynamic(max_types === 3)",
+    "Dynamic(max_types = = 3)",
+  ]) {
+    it(`does not accept ${typeStr}`, () => {
+      const r = parseDataType(typeStr);
+      expect(r.ok(), `expected ${typeStr} to be rejected`).toBe(false);
+      expect(r.error).toBeDefined();
+    });
+  }
+
   it("in Dynamic(max_types == 3)", () => {
     expect(json("Dynamic(max_types == 3)")).toEqual({
       type: "DataType",

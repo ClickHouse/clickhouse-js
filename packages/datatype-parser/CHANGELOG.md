@@ -4,6 +4,15 @@
 > relevant to it (through `@clickhouse/client` 1.23.0) were previously recorded
 > in the now-frozen repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# Unreleased
+
+## Bug Fixes
+
+- An Enum value or `Dynamic(max_types == 3)` written with a doubled `=` now parses as if it were a single `=`, which is what the server does. The reference C++ lexer in `reference-cpp-extracted-parser` reads it the same way, and `===` and `= =` stay rejected. ([#1361], fixes [#1308])
+
+[#1361]: https://github.com/ClickHouse/clickhouse-js/pull/1361
+[#1308]: https://github.com/ClickHouse/clickhouse-js/issues/1308
+
 # 0.1.4
 
 ## Migration Notes

@@ -110,7 +110,14 @@ std::vector<Token> tokenize(const std::string & input)
             case '(': tokens.push_back({TokenType::OpeningParen, "(", false, start}); ++pos; continue;
             case ')': tokens.push_back({TokenType::ClosingParen, ")", false, start}); ++pos; continue;
             case ',': tokens.push_back({TokenType::Comma, ",", false, start}); ++pos; continue;
-            case '=': tokens.push_back({TokenType::Equals, "=", false, start}); ++pos; continue;
+            case '=': {
+                /// The server reads `==` as `=`, in an Enum value and in
+                /// Dynamic(max_types=..), so a doubled `=` is one Equals token.
+                const bool doubled = pos + 1 < n && input[pos + 1] == '=';
+                tokens.push_back({TokenType::Equals, "=", false, start});
+                pos += doubled ? 2 : 1;
+                continue;
+            }
             case '-': tokens.push_back({TokenType::Minus, "-", false, start}); ++pos; continue;
             default: break;
         }
