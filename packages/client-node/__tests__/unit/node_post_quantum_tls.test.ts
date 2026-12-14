@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach } from "vitest";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import Https from "node:https";
+import Net from "node:net";
 import type { AddressInfo } from "node:net";
 import Tls from "node:tls";
 import { createClient, type ClickHouseClient } from "../../src";
@@ -15,12 +16,16 @@ const certsPath = "packages/client-node/__tests__/fixtures";
 const cert = fs.readFileSync(`${certsPath}/localhost.crt`);
 const key = fs.readFileSync(`${certsPath}/localhost.key`);
 
+// TLS group code points (IANA "TLS Supported Groups" registry).
+const X25519 = 0x001d;
+const X25519MLKEM768 = 0x11ec;
+
 // The client does not set the TLS groups: it offers the default groups of the
 // OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
 // the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and 24.5+).
 // Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
 // check also skips the hybrid cases on Bun. (Bun's https server also emits no
-// tlsClientError event, which the refusal case below needs.)
+// tlsClientError event, which the refusal cases below need.)
 function isMLKEMSupported(): boolean {
   const [major = 0, minor = 0] = (process.versions.openssl ?? "")
     .split(".")
@@ -28,8 +33,95 @@ function isMLKEMSupported(): boolean {
   return major > 3 || (major === 3 && minor >= 5);
 }
 
+// The groups that a TLS ClientHello offers: the supported_groups extension,
+// and the groups of the key_share extension, in the order of the client.
+interface ClientHello {
+  groups: number[];
+  keyShares: number[];
+}
+
+function readerOf(bytes: Buffer) {
+  let offset = 0;
+  const read = (length: number): Buffer => {
+    if (offset + length > bytes.length) {
+      throw new Error("Truncated ClientHello");
+    }
+    offset += length;
+    return bytes.subarray(offset - length, offset);
+  };
+  const readUInt = (length: number): number =>
+    read(length).readUIntBE(0, length);
+  return {
+    read,
+    readUInt,
+    // A field with a length prefix of the given size, in bytes.
+    readVector: (lengthSize: number): Buffer => read(readUInt(lengthSize)),
+    atEnd: (): boolean => offset === bytes.length,
+  };
+}
+
+// Parses the first TLS record of a connection (RFC 8446, sections 4.1.2,
+// 4.2.7 and 4.2.8). The record must hold the complete ClientHello.
+function parseClientHello(record: Buffer): ClientHello {
+  const tlsRecord = readerOf(record);
+  if (tlsRecord.readUInt(1) !== 22) {
+    throw new Error("The first TLS record is not a handshake record");
+  }
+  tlsRecord.read(2); // legacy_record_version
+  const handshake = readerOf(tlsRecord.readVector(2));
+  if (handshake.readUInt(1) !== 1) {
+    throw new Error("The first handshake message is not a ClientHello");
+  }
+  const hello = readerOf(handshake.readVector(3));
+  hello.read(2 + 32); // legacy_version, random
+  hello.readVector(1); // legacy_session_id
+  hello.readVector(2); // cipher_suites
+  hello.readVector(1); // legacy_compression_methods
+  const extensions = readerOf(hello.readVector(2));
+  const result: ClientHello = { groups: [], keyShares: [] };
+  while (!extensions.atEnd()) {
+    const type = extensions.readUInt(2);
+    const data = readerOf(extensions.readVector(2));
+    if (type === 10) {
+      // supported_groups
+      const groups = readerOf(data.readVector(2));
+      while (!groups.atEnd()) {
+        result.groups.push(groups.readUInt(2));
+      }
+    } else if (type === 51) {
+      // key_share
+      const shares = readerOf(data.readVector(2));
+      while (!shares.atEnd()) {
+        result.keyShares.push(shares.readUInt(2));
+        shares.readVector(2); // key_exchange
+      }
+    }
+  }
+  return result;
+}
+
+interface TestServer {
+  https: Https.Server;
+  proxy: Net.Server;
+  sockets: Set<Net.Socket>;
+  // One entry for each connection to the proxy: the parsed ClientHello, or
+  // the error of the parser.
+  clientHellos: Array<ClientHello | Error>;
+}
+
+function portOf(s: Net.Server): number {
+  // SAFETY: the servers of this file listen on a TCP address, so address() is an AddressInfo
+  return (s.address() as AddressInfo).port;
+}
+
+async function closeServer(s: Net.Server): Promise<void> {
+  await new Promise<void>((resolve, reject) =>
+    s.close((err) => (err ? reject(err) : resolve())),
+  );
+}
+
 describe("[Node.js] TLS 1.3 key exchange", () => {
-  let server: Https.Server | undefined;
+  let server: TestServer | undefined;
   let client: ClickHouseClient | undefined;
 
   afterEach(async () => {
@@ -41,17 +133,29 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       await c?.close();
     } finally {
       if (s !== undefined) {
-        await new Promise<void>((resolve, reject) =>
-          s.close((err) => (err ? reject(err) : resolve())),
-        );
+        for (const socket of s.sockets) {
+          socket.destroy();
+        }
+        try {
+          if (s.proxy.listening) {
+            await closeServer(s.proxy);
+          }
+        } finally {
+          if (s.https.listening) {
+            await closeServer(s.https);
+          }
+        }
       }
     }
   });
 
-  // The server accepts only TLS 1.3 and the given group, so that the
-  // handshake completes only if the client offers this group.
-  async function startServer(ecdhCurve: string): Promise<Https.Server> {
-    const s = Https.createServer(
+  // The HTTPS server accepts only TLS 1.3 and the given group, so that the
+  // handshake completes only if the client offers this group. Node.js cannot
+  // report the groups of a connection, so the clients connect to a TCP proxy
+  // in front of the HTTPS server. The proxy counts the TLS connections and
+  // reads the ClientHello of each one.
+  async function startServer(ecdhCurve: string): Promise<TestServer> {
+    const https = Https.createServer(
       {
         cert,
         key,
@@ -64,75 +168,188 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         res.end("Ok.\n");
       },
     );
-    s.listen(0, "127.0.0.1");
-    // once() rejects if the server emits "error" (a failed bind) first.
-    await once(s, "listening");
+    const s: TestServer = {
+      https,
+      proxy: Net.createServer((downstream) => {
+        const upstream = Net.connect(portOf(https), "127.0.0.1");
+        const pairs: Array<[Net.Socket, Net.Socket]> = [
+          [downstream, upstream],
+          [upstream, downstream],
+        ];
+        for (const [socket, other] of pairs) {
+          s.sockets.add(socket);
+          socket.once("close", () => s.sockets.delete(socket));
+          socket.on("error", () => other.destroy());
+        }
+        let firstRecord = Buffer.alloc(0);
+        const readFirstRecord = (chunk: Buffer) => {
+          firstRecord = Buffer.concat([firstRecord, chunk]);
+          if (
+            firstRecord.length < 5 ||
+            firstRecord.length < 5 + firstRecord.readUInt16BE(3)
+          ) {
+            return;
+          }
+          downstream.off("data", readFirstRecord);
+          try {
+            s.clientHellos.push(parseClientHello(firstRecord));
+          } catch (err) {
+            s.clientHellos.push(err as Error);
+          }
+        };
+        downstream.on("data", readFirstRecord);
+        downstream.pipe(upstream);
+        upstream.pipe(downstream);
+      }),
+      sockets: new Set(),
+      clientHellos: [],
+    };
     server = s;
+    // once() rejects if the server emits "error" (a failed bind) first.
+    https.listen(0, "127.0.0.1");
+    await once(https, "listening");
+    s.proxy.listen(0, "127.0.0.1");
+    await once(s.proxy, "listening");
     return s;
   }
 
-  function portOf(s: Https.Server): number {
-    // SAFETY: startServer listens on a TCP address, so address() is an AddressInfo
-    return (s.address() as AddressInfo).port;
+  function urlOf(s: TestServer): string {
+    return `https://127.0.0.1:${portOf(s.proxy)}`;
   }
 
-  function createTlsClient(s: Https.Server): ClickHouseClient {
-    client = createClient({
-      url: `https://127.0.0.1:${portOf(s)}`,
-      tls: { ca_cert: cert },
-    });
+  function createTlsClient(s: TestServer): ClickHouseClient {
+    client = createClient({ url: urlOf(s), tls: { ca_cert: cert } });
     return client;
   }
 
+  // Resolves with the error of the client, or with undefined when the
+  // handshake completes.
+  function tlsHandshake(
+    s: TestServer,
+    options: Tls.ConnectionOptions,
+  ): Promise<Error | undefined> {
+    return new Promise((resolve) => {
+      const socket = Tls.connect(
+        { host: "127.0.0.1", port: portOf(s.proxy), ca: cert, ...options },
+        () => {
+          socket.end();
+          resolve(undefined);
+        },
+      );
+      socket.on("error", resolve);
+      // A handshake that stalls fails after 5 s, so that the test ends.
+      socket.setTimeout(5_000, () =>
+        socket.destroy(new Error("TLS handshake timed out")),
+      );
+    });
+  }
+
   // Resolves with undefined when the server reports no TLS error in time.
-  function nextTlsClientError(s: Https.Server): Promise<Error | undefined> {
+  function nextTlsClientError(s: TestServer): Promise<Error | undefined> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(undefined), 5_000);
-      s.once("tlsClientError", (err: Error) => {
+      s.https.once("tlsClientError", (err: Error) => {
         clearTimeout(timer);
         resolve(err);
       });
     });
   }
 
-  it.skipIf(!isMLKEMSupported())(
-    "should connect to a server that accepts only X25519MLKEM768",
-    async () => {
-      const s = await startServer("X25519MLKEM768");
-      expect(await createTlsClient(s).ping()).toEqual({ success: true });
-    },
-  );
+  describe.skipIf(!isMLKEMSupported())("X25519MLKEM768", () => {
+    // The two ways to give the client the TLS settings: the tls option, and
+    // a custom HTTPS agent with no ecdhCurve option.
+    const clients = [
+      { connection: "tls option", create: createTlsClient },
+      {
+        connection: "custom http_agent",
+        create: (s: TestServer): ClickHouseClient => {
+          client = createClient({
+            url: urlOf(s),
+            http_agent: new Https.Agent({ ca: cert, keepAlive: true }),
+          });
+          return client;
+        },
+      },
+    ];
 
-  // Makes sure that the server of the test above does not accept a
-  // classical group, so that the test above cannot pass for another reason.
-  it.skipIf(!isMLKEMSupported())(
-    "should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768",
-    async () => {
+    // One TLS connection with a key share for X25519MLKEM768: a client that
+    // offers the hybrid group with no key share for it gets a
+    // HelloRetryRequest, and a client that first tries another group makes a
+    // second connection.
+    it.each(clients)(
+      "should connect to a server that accepts only X25519MLKEM768 in one TLS connection with a X25519MLKEM768 key share ($connection)",
+      async ({ create }) => {
+        const s = await startServer("X25519MLKEM768");
+        expect(await create(s).ping()).toEqual({ success: true });
+        expect(s.clientHellos).toEqual([
+          expect.objectContaining({
+            keyShares: expect.arrayContaining([X25519MLKEM768]),
+          }),
+        ]);
+      },
+    );
+
+    // The client must offer the default groups of the runtime, not a fixed
+    // list, so that it gets the groups that later OpenSSL releases add.
+    it.each(clients)(
+      "should offer the same groups and key shares as tls.connect() with the default options ($connection)",
+      async ({ create }) => {
+        const s = await startServer("X25519MLKEM768");
+        expect(await tlsHandshake(s, {})).toBeUndefined();
+        expect(await create(s).ping()).toEqual({ success: true });
+        expect(s.clientHellos).toHaveLength(2);
+        const [runtimeDefault, fromClient] = s.clientHellos;
+        expect(runtimeDefault).not.toBeInstanceOf(Error);
+        expect(fromClient).toEqual(runtimeDefault);
+      },
+    );
+
+    // Makes sure that the server of the tests above does not accept a
+    // classical group, so that the tests above cannot pass for another reason.
+    it("should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768", async () => {
       const s = await startServer("X25519MLKEM768");
       const serverError = nextTlsClientError(s);
-      const clientError = await new Promise<Error | undefined>((resolve) => {
-        const socket = Tls.connect(
-          { host: "127.0.0.1", port: portOf(s), ca: cert, ecdhCurve: "X25519" },
-          () => {
-            socket.end();
-            resolve(undefined);
-          },
-        );
-        socket.on("error", resolve);
-        // A handshake that stalls fails after 5 s, so that the test ends.
-        socket.setTimeout(5_000, () =>
-          socket.destroy(new Error("TLS handshake timed out")),
-        );
-      });
-      expect(clientError).toBeInstanceOf(Error);
+      expect(await tlsHandshake(s, { ecdhCurve: "X25519" })).toBeInstanceOf(
+        Error,
+      );
       expect(await serverError).toEqual(
         expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" }),
       );
-    },
-  );
+      expect(s.clientHellos).toEqual([
+        { groups: [X25519], keyShares: [X25519] },
+      ]);
+    });
 
-  it("should connect to a server that accepts only X25519", async () => {
+    // The ecdhCurve option of a custom agent replaces the default groups.
+    it("should offer only the groups of the ecdhCurve option of a custom http_agent", async () => {
+      const s = await startServer("X25519MLKEM768");
+      const serverError = nextTlsClientError(s);
+      client = createClient({
+        url: urlOf(s),
+        http_agent: new Https.Agent({ ca: cert, ecdhCurve: "X25519" }),
+      });
+      expect(await client.ping()).toEqual({
+        success: false,
+        error: expect.any(Error),
+      });
+      expect(await serverError).toEqual(
+        expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" }),
+      );
+      expect(s.clientHellos).toEqual([
+        { groups: [X25519], keyShares: [X25519] },
+      ]);
+    });
+  });
+
+  // A client that offers only the hybrid group first, and then a classical
+  // group in a second connection, makes two TLS connections here.
+  it("should connect to a server that accepts only X25519 in one TLS connection", async () => {
     const s = await startServer("X25519");
     expect(await createTlsClient(s).ping()).toEqual({ success: true });
+    expect(s.clientHellos).toEqual([
+      expect.objectContaining({
+        keyShares: expect.arrayContaining([X25519]),
+      }),
+    ]);
   });
 });
