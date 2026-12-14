@@ -2,6 +2,8 @@
 
 > **Requires:** `>= 0.0.8` (basic and mutual TLS support added in 0.0.8). For custom HTTP agent with TLS, see `>= 1.2.0` (`http_agent` option); note that when using a custom agent, the `tls` config option is ignored.
 
+The `tls` option needs an `https://` URL. With `http://`, the client ignores it and connects in plain text, with no error: the data and the password are not encrypted.
+
 ## Basic TLS (CA certificate only)
 
 ```js
@@ -98,6 +100,8 @@ The server uses a self-signed cert (the certificate is its own CA). Options in o
 
 ### `alert handshake failure` (`EPROTO`, SSL alert number 40)
 
-One cause: the server requires the post-quantum key exchange `X25519MLKEM768`, and the OpenSSL library of the Node.js runtime is older than 3.5. Check it with `node -p process.versions.openssl`, and use a Node.js release with OpenSSL 3.5 or later (see [Post-quantum TLS](#post-quantum-tls)). The `ecdhCurve` option of a custom `http_agent` replaces the default list of groups, so it must include `X25519MLKEM768`.
+One cause: the server requires the post-quantum key exchange `X25519MLKEM768`, and the OpenSSL library of the Node.js runtime is older than 3.5. Check it with `node -p process.versions.openssl`, and use a Node.js release with OpenSSL 3.5 or later (see [Post-quantum TLS](#post-quantum-tls)). The `ecdhCurve` option of a custom `http_agent` replaces the default list of groups. Include `X25519MLKEM768` to keep the post-quantum key exchange, and `X25519` to also connect to a server without it, for example `ecdhCurve: "X25519MLKEM768:X25519"`.
+
+Another cause: the `ecdhCurve` list has no group that the server supports. For example, a list with only `X25519MLKEM768` fails against a server without it. Add `X25519` to the list.
 
 Of the hybrid groups, Node.js offers only `X25519MLKEM768` by default. A server can require another hybrid group, for example `SecP384r1MLKEM1024`. For such a server, set `ecdhCurve` of a custom `http_agent` to a list with that group and the default groups that you need, for example `SecP384r1MLKEM1024:X25519MLKEM768:X25519:P-256:P-384`.
