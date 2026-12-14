@@ -381,7 +381,8 @@ chromium`.
   `npm run test:web:integration`. They need ClickHouse on port 8123:
   `docker compose up -d` from the main checkout. In a second worktree, start
   the main checkout's containers: Compose uses fixed container names.
-- `npm run lint`, `npm run typecheck` (only `src/`), `npm run prettier:check`.
+- `npm run lint`, `npm run typecheck` (only `src/` in the client packages),
+  `npm run prettier:check`.
 - `npm install` can change `package-lock.json`; `npm ci` does not. Do not
   restore a lockfile with `git checkout`: the change under review can have
   lockfile edits on purpose.
