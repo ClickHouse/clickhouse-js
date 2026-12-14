@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import Stream from "stream";
 import { drainStream, ResultSet } from "../../src";
 import { columnsWithDefaults } from "../../src/connection/native_connection";
+import { getAsText } from "../../src/utils/stream";
 import {
   NodeValuesEncoder,
   isJSONObjectEachRowEntry,
@@ -43,6 +44,30 @@ describe("drainStream", () => {
     readable.destroy(new Error("broken"));
     await new Promise((resolve) => readable.once("close", resolve));
     await expect(drainStream(readable)).rejects.toThrow("broken");
+  });
+});
+
+describe("[Native] getAsText", () => {
+  function chunk(text: string | Buffer): ResultChunk {
+    return { text: () => text };
+  }
+
+  it("keeps a U+FEFF at the start of the bytes", async () => {
+    const stream = Stream.Readable.from([
+      Buffer.from([0xef, 0xbb]), // the first 2 bytes of U+FEFF
+      Buffer.from([0xbf, 0xef, 0xbb, 0xbf, 0x61]), // the last byte, U+FEFF, 'a'
+    ]);
+    expect(await getAsText(stream)).toBe("\ufeff\ufeffa");
+  });
+
+  // A part is a Buffer when a value has bytes that are not UTF-8. The first
+  // Buffer is the first input of the decoder, also after parts that are text.
+  it("keeps a U+FEFF at the start of a Buffer part after a text part", async () => {
+    const stream = Stream.Readable.from([
+      chunk("a\n"),
+      chunk(Buffer.from([0xef, 0xbb, 0xbf, 0xff, 0x0a])),
+    ]);
+    expect(await getAsText(stream)).toBe("a\n\ufeff\ufffd\n");
   });
 });
 

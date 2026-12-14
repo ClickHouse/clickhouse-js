@@ -22,3 +22,6 @@
 - Guard `writeDynamic()` against blocks with 255 or more distinct types (falling back to server parsing), write the dummy byte per row for empty `Tuple()` inserts, and fix `columnsWithDefaults` backtick parsing, `JSONObjectEachRow` key preservation, `JSONCompact` text fallback format, `target.columns` rewrite guard, and `Tuple`/`Map` normalization errors.
 - Tighten binary wire validation in `readLowCardinality` (including `LowCardinality(Nullable(Enum))` slot 0), `readOffsets`, `readVariant`, and `readDynamic`, isolate `Log`/`ProfileEvents` from `ctx.raw_bytes`, snapshot `DecodeContext` for lazy binary columns, and return server error text from `exec({ ignore_error_response: true, values })`.
 - Route `INSERT` statements in `exec()` without `values` (and `table_columns` handshakes in `runQuery()`) to send a terminating empty `Data` block so 0-row `INSERT ... FORMAT` queries complete instead of timing out.
+- `ResultSet.text()` keeps a U+FEFF (ZERO WIDTH NO-BREAK SPACE) at the start of a part of the result that has bytes that are not UTF-8. Before, the text decoder removed it as if it were a byte order mark, also in the middle of the result, with no error. The same fix as in `@clickhouse/client` ([#1241]).
+
+[#1241]: https://github.com/ClickHouse/clickhouse-js/pull/1241

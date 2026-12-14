@@ -190,6 +190,47 @@ describe("[Native] regressions", () => {
     });
   });
 
+  // ClickHouse writes no byte order mark, but a value or a format setting can
+  // start the response with U+FEFF. `text()` gives it, as the HTTP client does.
+  describe("U+FEFF at the start of the result", () => {
+    async function text(c: AnyClient, query: string): Promise<string> {
+      const rs = await (c as HttpClient).query({
+        query,
+        format: "TabSeparated",
+      });
+      return rs.text();
+    }
+
+    it("keeps a U+FEFF at the start of the first value in text()", async () => {
+      const query =
+        "SELECT unhex('EFBBBFEFBBBF61') AS s UNION ALL SELECT 'b' AS s ORDER BY s DESC";
+      const expected = await text(http, query);
+      expect(expected).toBe("﻿﻿a\nb\n");
+      expect(await text(client, query)).toBe(expected);
+    });
+
+    // A part of the result is a Buffer when a value has bytes that are not
+    // UTF-8 (see ResultChunk). The decoder of text() must keep the U+FEFF at
+    // the start of the first such part.
+    it("keeps a U+FEFF at the start of a part with bytes that are not UTF-8", async () => {
+      const query =
+        "SELECT unhex('EFBBBF61') AS s UNION ALL SELECT unhex('FF') AS s ORDER BY s";
+      const expected = await text(http, query);
+      expect(expected).toBe("﻿a\n�\n");
+      expect(await text(client, query)).toBe(expected);
+    });
+
+    it("keeps a U+FEFF at the start of a later part with bytes that are not UTF-8", async () => {
+      const query =
+        "SELECT s FROM (SELECT 'a' AS s, 1 AS k UNION ALL " +
+        "SELECT unhex('EFBBBFFF') AS s, 2 AS k) ORDER BY k " +
+        "SETTINGS max_block_size = 1";
+      const expected = await text(http, query);
+      expect(expected).toBe("a\n﻿�\n");
+      expect(await text(client, query)).toBe(expected);
+    });
+  });
+
   describe("settings in the SQL text", () => {
     it("uses the output settings of a SETTINGS clause", async () => {
       const query =

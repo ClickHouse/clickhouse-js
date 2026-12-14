@@ -20,7 +20,10 @@ export async function getAsText(stream: Stream.Readable): Promise<string> {
     const parts: string[] = [];
     let length = 0;
 
-    const textDecoder = new TextDecoder();
+    // Keep a U+FEFF at the start of the bytes: it is a part of the result.
+    // The default decoder removes it from the first bytes that it decodes,
+    // which here can be a part in the middle of the result.
+    const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
     for await (const chunk of stream) {
       // The result of query() comes in parts (see ResultChunk).
       const part = isResultChunk(chunk) ? chunk.text() : chunk;

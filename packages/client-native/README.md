@@ -60,6 +60,13 @@ The client ignores the options that apply only to HTTP: `keep_alive`,
 the connection. The native protocol sends the local operating system username
 and hostname to the server as client metadata with each query.
 
+The client does not set the TLS key exchange: the OpenSSL library of the
+Node.js runtime decides which key exchanges the client offers. The official
+Node.js builds 22.20.0 or later, 24.5.0 or later and all 26.x releases
+(OpenSSL 3.5 or later) offer the hybrid post-quantum key exchange
+`X25519MLKEM768` by default. To see the OpenSSL version, run
+`node -p process.versions.openssl`.
+
 ### Compression
 
 With `compression: "lz4"`, `"zstd"`, `{ codec: "lz4" }`, or
