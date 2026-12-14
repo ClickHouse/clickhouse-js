@@ -278,7 +278,15 @@ it.
   `clickhouse-client` replacement: it forwards the server settings, parses argv
   like the original, writes each output format as `clickhouse-client` does (a
   JSON `null` stays `null`), echoes each statement once, and rejects an unknown
-  env value and an empty test selection (#706, #708, #1169).
+  env value and an empty test selection (#706, #708, #1169). The harness
+  reads SQL text with the token helpers of
+  `tests/clickhouse-test-runner/src/lexer.ts`, not with a regular expression:
+  a `FORMAT` in a string, a quoted name, a heredoc or a comment is not a
+  clause, and a format name can be in each quote form that the server
+  accepts (backticks, double quotes, `“…”`, also with no space after
+  `FORMAT`). A wrong decision in `shouldDecode()` sends the statement
+  through passthrough, so that the test passes with no decoder, or decodes
+  a body of another format (#1318, #1322).
 
 ## F. Security and privacy
 
