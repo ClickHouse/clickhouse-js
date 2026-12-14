@@ -63,9 +63,11 @@ it.
   got, or a cleanup promise that nobody awaits (#1087). A test that adds its
   own `'error'` listener can hide this. Not a finding: a test helper started
   without `await` on purpose, so that its rejection fails the run.
-  `ResultSet.close()` is safe in every state: before and after a consumer, and a
-  second time. It does not throw, and it does not add a listener on each call
-  (#638, #767, #1087).
+  The Node.js `ResultSet.close()` is safe in every state: before and after a
+  consumer, and a second time. It does not throw, and it does not add a
+  listener on each call (#638, #767, #1087). The Web `ResultSet.close()`
+  rejects with "Stream has been already consumed" after a consumer and on a
+  second call (`markAsConsumed()` in `packages/client-web/src/result_set.ts`).
 - A3. **Errors after HTTP 200.** The server can send rows and then an exception in
   the body, marked with the tag from `x-clickhouse-exception-tag`
   (`EXCEPTION_TAG_HEADER_NAME`). With `http_write_exception_in_output_format`
@@ -262,10 +264,11 @@ it.
   `blockEventLoop()` and `startServerInWorker()` from
   `packages/client-node/__tests__/utils/event_loop.ts`: a server in the
   test's own thread cannot act while the test blocks the loop (#1239).
-- E9. **Types in test files.** `npm run typecheck` checks only `src/`, and Vitest
-  removes types without checking them. So read the types in changed test
-  files yourself: for example, a type annotation that names a value (a
-  `const` object) is an error that no CI job finds (#1103). Test configs and
+- E9. **Types in test files.** In the client packages, `npm run typecheck`
+  checks only `src/`, and Vitest removes types without checking them. So
+  read the types in changed test files yourself: for example, a type
+  annotation that names a value (a `const` object) is an error that no CI
+  job finds (#1103). Test configs and
   params are typed, not cast (`as ClickHouseSettings`, `as any`): a cast hides a
   misspelled option, such as `keep_alive: { enable: true }` for `enabled`, and
   the test then passes with the default (#597, #619, #820).
@@ -275,7 +278,15 @@ it.
   `clickhouse-client` replacement: it forwards the server settings, parses argv
   like the original, writes each output format as `clickhouse-client` does (a
   JSON `null` stays `null`), echoes each statement once, and rejects an unknown
-  env value and an empty test selection (#706, #708, #1169).
+  env value and an empty test selection (#706, #708, #1169). The harness
+  reads SQL text with the token helpers of
+  `tests/clickhouse-test-runner/src/lexer.ts`, not with a regular expression:
+  a `FORMAT` in a string, a quoted name, a heredoc or a comment is not a
+  clause, and a format name can be in each quote form that the server
+  accepts (backticks, double quotes, `“…”`, also with no space after
+  `FORMAT`). A wrong decision in `shouldDecode()` sends the statement
+  through passthrough, so that the test passes with no decoder, or decodes
+  a body of another format (#1318, #1322).
 
 ## F. Security and privacy
 
@@ -379,7 +390,8 @@ chromium`.
   `npm run test:web:integration`. They need ClickHouse on port 8123:
   `docker compose up -d` from the main checkout. In a second worktree, start
   the main checkout's containers: Compose uses fixed container names.
-- `npm run lint`, `npm run typecheck` (only `src/`), `npm run prettier:check`.
+- `npm run lint`, `npm run typecheck` (only `src/` in the client packages),
+  `npm run prettier:check`.
 - `npm install` can change `package-lock.json`; `npm ci` does not. Do not
   restore a lockfile with `git checkout`: the change under review can have
   lockfile edits on purpose.
