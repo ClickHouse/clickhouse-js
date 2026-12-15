@@ -58,7 +58,9 @@ const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
 // 3.5 or later. The releases before it have OpenSSL 3.0, with no hybrid
 // group. A release line that is not in the table has hybrid support when it
 // is later than the latest line of the table, and has none when it is
-// earlier. A backport to an older line adds the line.
+// earlier. A backport to an older line adds the line. Node.js 25, which is
+// not maintained, offers the hybrid group too, but the rule gives it "no":
+// the test fails there with "update the table".
 const HybridSince = new Map<number, string>([
   [22, "22.20.0"],
   [24, "24.5.0"],
@@ -67,12 +69,16 @@ const HybridSince = new Map<number, string>([
 
 // Gives the major, minor and patch numbers of a version text such as
 // "22.20.0" or "3.5.4+quic", or undefined when the text has another form.
-function parseVersion(text: string | undefined): number[] | undefined {
+function parseVersion(
+  text: string | undefined,
+): [number, number, number] | undefined {
   const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(text ?? "");
-  return match === null ? undefined : match.slice(1).map(Number);
+  return match === null
+    ? undefined
+    : [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
-function compareVersions(a: number[], b: number[]): number {
+function compareVersions(a: readonly number[], b: readonly number[]): number {
   for (let i = 0; i < Math.max(a.length, b.length); i++) {
     const diff = (a[i] ?? 0) - (b[i] ?? 0);
     if (diff !== 0) {
@@ -101,13 +107,13 @@ function expectedHybridSupport(): string {
       throw cannotPlace(`the runtime ${runtime}`);
     }
   }
-  const node = versions.node;
+  const node = versions["node"];
   const nodeVersion = parseVersion(node);
   if (nodeVersion === undefined) {
     throw cannotPlace(`the Node.js version "${node}"`);
   }
   if (process.config.variables.node_shared_openssl) {
-    const openssl = versions.openssl;
+    const openssl = versions["openssl"];
     const opensslVersion = parseVersion(openssl);
     if (opensslVersion === undefined) {
       throw cannotPlace(`the version "${openssl}" of the system OpenSSL`);

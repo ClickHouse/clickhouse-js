@@ -124,7 +124,7 @@ jobs:
           VITEST_COVERAGE: "false"
         run: |
           set -o pipefail
-          npm --prefix packages/client-node run test:integration:cloud -- node_cloud_tls_key_exchange.test.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/tls-key-exchange.json" 2>&1 | tee "$RUNNER_TEMP/tls-key-exchange.log"
+          npm --prefix packages/client-node run test:integration:cloud -- node_cloud_tls_key_exchange.test.ts --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/tls-key-exchange.json" 2>&1 | tee "$RUNNER_TEMP/tls-key-exchange.log"
 
       - name: Check the TLS key exchange test
         # The TLS key exchange test logs one TLS 1.3 handshake with a hybrid
@@ -148,7 +148,7 @@ jobs:
             # Vitest colors its output. Every "PQ-TLS protocol=" must start
             # such a record.
             markers=$(grep -a -o 'PQ-TLS protocol=' "$log" | wc -l)
-            lines=$(grep -a -o -E 'PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+ OpenSSL [^ ]+ cloud=[^ ]+ strict=1' "$log" || true)
+            lines=$(grep -a -o -E 'PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+(-[^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1' "$log" || true)
           fi
           hybrid='X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024'
           count=$(printf '%s' "$lines" | grep -c . || true)
@@ -179,6 +179,8 @@ jobs:
             echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
           elif [ -f "$log" ] && grep -a -q 'cannot place' "$log"; then
             echo "::error::The table of the test cannot place the Node.js runtime of this job: update the table of the test."
+          elif [ "$(jq '[.testResults[].assertionResults[] | select(.title == "should offer X25519MLKEM768 by default only where the table says so" and .status == "failed")] | length' "$RUNNER_TEMP/tls-key-exchange.json" 2>/dev/null || echo 0)" != 0 ]; then
+            echo "::error::The table test of the TLS key exchange test failed: the default TLS groups of the Node.js runtime of this job do not match the table of the test (see the error of the table test)."
           else
             echo "::error::The TLS key exchange test logged $markers PQ-TLS records, $count of them in the expected form ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group). Expected 1 or 2 records, all in the expected form, TLS 1.3 with a hybrid or unknown group, at least 1 with a hybrid group."
           fi
