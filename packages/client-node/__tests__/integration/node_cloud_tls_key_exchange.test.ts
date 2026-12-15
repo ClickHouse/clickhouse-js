@@ -463,9 +463,10 @@ function agentState(agent: {
 }
 
 // The test-only agent of the extra connection: it offers only one group. For
-// each socket that it makes, it records whether tls.connect() got only that
-// group. The options of a request can override the options of an agent (a
-// secureContext has groups of its own).
+// each socket that it makes, it records whether the options that it gives to
+// tls.connect() have only that group. A request can add options that the
+// agent does not set, such as a secureContext, which has groups of its own.
+// A patch of tls.connect() itself is not seen.
 class SingleGroupAgent extends Https.Agent {
   readonly group: string;
   readonly onlyGroupSockets = new WeakSet<object>();
@@ -485,13 +486,16 @@ class SingleGroupAgent extends Https.Agent {
     if (
       socket &&
       options.ecdhCurve === this.group &&
-      options.secureContext === undefined
+      (options.secureContext === undefined || options.secureContext === null)
     ) {
       this.onlyGroupSockets.add(socket);
     }
     return socket;
   }
 }
+
+// The createConnection function of https.Agent when this file is loaded.
+const HttpsAgentCreateConnection = Https.Agent.prototype.createConnection;
 
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
   it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
@@ -666,16 +670,16 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // test when the request is created. Such a socket offers only one group,
     // so a completed handshake on it used this group: it is logged for
     // group=unknown.
-    // The agent of the request must make its connections with the
-    // createConnection function of its class: a function that the client sets
-    // on the agent can change each connection. After the ping and
-    // LateConnectionWindowMs, the agent must have the options and the
-    // createConnection function that it had when the request was created,
-    // the process must have its TLS settings
-    // of before the first connection, and tls.connect() must offer what it
-    // offered then: a client that changes a TLS setting after a handshake
-    // makes its later connections use it. A change after that time is not
-    // seen.
+    // The agent of the request must be an https.Agent (or the test's own
+    // agent) that makes its connections with the createConnection function
+    // of https.Agent as this file found it: a function that the client sets
+    // on the agent, a subclass or a patch can change each connection. After
+    // the ping and LateConnectionWindowMs, the agent must have the options
+    // and the createConnection function that it had when the request was
+    // created, the process must have its TLS settings of before the first
+    // connection, and tls.connect() must offer what it offered then: a client
+    // that changes a TLS setting after a handshake makes its later
+    // connections use it. A change after that time is not seen.
     async function pingAndReadHandshake(
       c: ClickHouseClient,
       what: string,
@@ -736,7 +740,14 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           // read only by their own keys.
           const agent = requestAgent as { options: Record<string, unknown> };
           agentSettings.push({ agent, before: agentState(agent) });
-          if (Object.prototype.hasOwnProperty.call(agent, "createConnection")) {
+          const prototype: unknown = Object.getPrototypeOf(agent);
+          if (
+            Object.prototype.hasOwnProperty.call(agent, "createConnection") ||
+            (prototype !== Https.Agent.prototype &&
+              prototype !== SingleGroupAgent.prototype) ||
+            Https.Agent.prototype.createConnection !==
+              HttpsAgentCreateConnection
+          ) {
             ownCreateConnection = true;
           }
         }
@@ -853,8 +864,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       }
       if (ownCreateConnection) {
         throw new Error(
-          `${what}: the agent of the request makes its connections with a ` +
-            `createConnection function of its own, not of its class`,
+          `${what}: the agent of the request does not make its connections ` +
+            `with the createConnection function of https.Agent (a function ` +
+            `of its own, a subclass, or a patch)`,
         );
       }
       if (changedAgentSettings.length > 0) {
