@@ -41,11 +41,13 @@ describe("[Node.js] exec() with values", () => {
     ["INSERT INTO t FORMAT CSV;", "INSERT INTO t FORMAT CSV"],
     ["INSERT INTO t FORMAT CSV;;", "INSERT INTO t FORMAT CSV"],
     ["  INSERT INTO t FORMAT CSV \n", "INSERT INTO t FORMAT CSV"],
-    [
-      "INSERT INTO t FORMAT JSONEachRow\n;",
-      "INSERT INTO t FORMAT JSONEachRow\n",
-    ],
+    ["INSERT INTO t FORMAT JSONEachRow\n;", "INSERT INTO t FORMAT JSONEachRow"],
     ["INSERT INTO t VALUES;", "INSERT INTO t VALUES"],
+    ["INSERT INTO t FORMAT CSV ;", "INSERT INTO t FORMAT CSV"],
+    [
+      "INSERT INTO t SELECT format FROM input('format String') FORMAT CSV;",
+      "INSERT INTO t SELECT format FROM input('format String') FORMAT CSV",
+    ],
     [
       "INSERT INTO t /* FORMAT CSV x */ FORMAT CSV;",
       "INSERT INTO t /* FORMAT CSV x */ FORMAT CSV",
@@ -71,6 +73,8 @@ describe("[Node.js] exec() with values", () => {
     "INSERT INTO t FORMAT TSV\n4\tabc ",
     "insert into t format CSV\n1,abc;;",
     "INSERT INTO t /* FORMAT CSV */ FORMAT TSV\n1\tabc;",
+    "INSERT INTO t FORMAT TSV\n1\tFORMAT CSV x;",
+    'INSERT INTO t FORMAT CSV\n1,"FORMAT CSV"\n2,abc ',
   ])(
     "sends inline data after the format name as written: %j",
     async (query) => {

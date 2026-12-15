@@ -471,9 +471,7 @@ export class ClickHouseClient<Stream = unknown> {
     // query itself holds rows after the format name, its end is data, and
     // the client sends it as written.
     const query =
-      values === undefined || hasInlineData(params.query)
-        ? params.query
-        : removeTrailingSemi(params.query.trim());
+      values === undefined ? params.query : queryBeforeValues(params.query);
     const decompress_response_stream =
       params.decompress_response_stream ?? true;
     const ignore_error_response = params.ignore_error_response ?? false;
@@ -756,21 +754,15 @@ function getServerFormat(headers: ResponseHeaders): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-const FORMAT_CLAUSE = /\bFORMAT\s+\w+/gi;
-const ROWS_AFTER_FORMAT_CLAUSE = /^\s[\s;]*[^\s;]/;
+// The statement ends at `FORMAT <name>` or `VALUES` when the data follows
+// in the request body. Anything else at the end is inline data, such as the
+// rows of `INSERT INTO t FORMAT TSV\n1\tabc;`, where a final `;` or space
+// belongs to the last value.
+const STATEMENT_ENDS_BEFORE_DATA = /\b(?:FORMAT\s+\w+|VALUES)$/i;
 
-// True for rows after the last `FORMAT <name>`, such as `INSERT INTO t FORMAT TSV\n1\tabc;`.
-// The server reads them as data, so a final `;` or space belongs to the last value.
-// The last match is the statement's own clause: a comment or a string literal
-// that mentions a format comes before it.
-function hasInlineData(query: string): boolean {
-  let clauseEnd = -1;
-  for (const match of query.matchAll(FORMAT_CLAUSE)) {
-    clauseEnd = match.index + match[0].length;
-  }
-  return (
-    clauseEnd !== -1 && ROWS_AFTER_FORMAT_CLAUSE.test(query.slice(clauseEnd))
-  );
+function queryBeforeValues(query: string): string {
+  const statement = removeTrailingSemi(query.trim()).trimEnd();
+  return STATEMENT_ENDS_BEFORE_DATA.test(statement) ? statement : query;
 }
 
 function removeTrailingSemi(query: string) {
