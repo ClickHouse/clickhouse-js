@@ -383,13 +383,11 @@ function describeError(error: unknown): string {
   } else {
     parts.push("Error");
   }
-  // Only the errors of the TLS layer of Node.js have an OpenSSL reason. The
-  // message of another error, such as an HTTP error, can be the text of the
-  // response.
-  if (
-    typeof err?.code === "string" &&
-    /^(EPROTO|ERR_SSL_|ERR_TLS_)/.test(err.code)
-  ) {
+  // Only the errors that come from OpenSSL (EPROTO, ERR_SSL_*) have an
+  // OpenSSL reason. The message of another error can have other text: the
+  // body of an HTTP error response, or the names of a certificate (such as
+  // ERR_TLS_CERT_ALTNAME_INVALID).
+  if (typeof err?.code === "string" && /^(EPROTO|ERR_SSL_)/.test(err.code)) {
     const reason = /:SSL routines:\w+:([a-z0-9 /]+):/i.exec(message);
     if (reason !== null) {
       parts.push(`(${reason[1]})`);
@@ -702,31 +700,30 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       const wakeUpClient = createCloudClient(10_000);
       try {
         const deadline = Date.now() + WakeUpPeriodMs;
-        let lastError: unknown;
+        let lastReason = "";
         let attempt = 0;
         do {
+          const signal = AbortSignal.timeout(
+            deadline + WakeUpPingLimitMs - Date.now(),
+          );
           const result = await wakeUpClient.ping({
             select: false,
-            abort_signal: AbortSignal.timeout(
-              deadline + WakeUpPingLimitMs - Date.now(),
-            ),
+            abort_signal: signal,
           });
           if (result.success) {
             return;
           }
-          lastError = result.error;
+          lastReason = signal.aborted
+            ? "no answer before the end of the wake-up time"
+            : describeError(result.error);
           attempt++;
-          console.warn(
-            `Wake-up ping ${attempt} failed: ${describeError(lastError)}`,
-          );
-          if (isPermanentError(lastError)) {
+          console.warn(`Wake-up ping ${attempt} failed: ${lastReason}`);
+          if (isPermanentError(result.error)) {
             break;
           }
           await sleep(1_000);
         } while (Date.now() < deadline);
-        throw new Error(
-          `The service did not wake up: ${describeError(lastError)}`,
-        );
+        throw new Error(`The service did not wake up: ${lastReason}`);
       } finally {
         await wakeUpClient.close();
       }
@@ -878,14 +875,12 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       );
       DiagnosticsChannel.subscribe("http.client.request.start", onRequestStart);
       let result: PingResult;
+      const signal = AbortSignal.timeout(CheckLimitMs);
       try {
         // The client is created after the subscriptions: a connection that
         // it makes when it is created is counted too.
         const c = makeClient();
-        result = await c.ping({
-          select: false,
-          abort_signal: AbortSignal.timeout(CheckLimitMs),
-        });
+        result = await c.ping({ select: false, abort_signal: signal });
         await sleep(LateConnectionWindowMs);
       } finally {
         DiagnosticsChannel.unsubscribe("net.client.socket", onSocket);
@@ -924,7 +919,13 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         }
       }
       if (!result.success) {
-        throw new Error(`${what} failed: ${describeError(result.error)}`);
+        throw new Error(
+          `${what} failed: ${
+            signal.aborted
+              ? `no answer in ${CheckLimitMs / 1000} s`
+              : describeError(result.error)
+          }`,
+        );
       }
       // After the channels are closed: this connection is not counted.
       const offerAfter = await readClientHello({});
@@ -1266,9 +1267,10 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
     },
   );
 
-  // What getEphemeralKeyInfo() gives on the Node.js releases: null with no
-  // handshake, {} for a group with no name, the name for an ECDH group or a
-  // TLSGroup, and the type DH with the size for an FFDHE group.
+  // What getEphemeralKeyInfo() gives on the Node.js releases: null on a
+  // server socket or a destroyed socket, {} before a handshake and for a
+  // group with no name, the name for an ECDH group or a TLSGroup, and the
+  // type DH with the size for an FFDHE group.
   it.each([
     { info: null, group: "unknown" },
     { info: {}, group: "unknown" },
@@ -1293,7 +1295,7 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
     list: string[];
     buffer: Buffer | string;
     buffers: Buffer[];
-    keys: Array<{ pem: string }>;
+    keys: Array<{ pem: Buffer }>;
     minVersion?: string;
     ecdhCurve?: string;
     checkServerIdentity: unknown;
@@ -1317,8 +1319,8 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
       changed: ["buffers"],
     },
     {
-      what: "a changed field of an object in an array",
-      change: (s: Settings) => s.keys.forEach((k) => (k.pem = "other")),
+      what: "a Buffer field of an object in an array with a changed byte",
+      change: (s: Settings) => s.keys.forEach((k) => k.pem.fill(0, 0, 1)),
       changed: ["keys"],
     },
     {
@@ -1345,7 +1347,7 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
         s.list = ["http/1.1"];
         s.buffer = certificate();
         s.buffers = [certificate(), certificate()];
-        s.keys = [{ pem: "key" }];
+        s.keys = [{ pem: certificate() }];
       },
       changed: [],
     },
@@ -1355,13 +1357,80 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
       list: ["http/1.1"],
       buffer: certificate(),
       buffers: [certificate(), certificate()],
-      keys: [{ pem: "key" }],
+      keys: [{ pem: certificate() }],
       minVersion: "TLSv1.3",
       checkServerIdentity: Tls.checkServerIdentity,
     };
     const before = copyOfSettings(settings);
     change(settings);
     expect(changedSettings(before, settings)).toEqual(changed);
+  });
+});
+
+describe("[Node.js] Error text of the TLS key exchange test", () => {
+  const withCode = (message: string, code: string) =>
+    Object.assign(new Error(message), { code });
+  it.each([
+    {
+      what: "an HTTP error whose body looks like an OpenSSL error",
+      error: new Error(
+        "boom :SSL routines:x:user alice secret: SSL alert number 40",
+      ),
+      text: "Error",
+    },
+    {
+      what: "a TLS alert",
+      error: withCode(
+        "C0D0:error:0A000410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure:../deps/openssl/openssl/ssl/record/rec_layer_s3.c:916:SSL alert number 40",
+        "EPROTO",
+      ),
+      text: "EPROTO (sslv3 alert handshake failure) alert 40",
+    },
+    {
+      what: "an OpenSSL error with an ERR_SSL_ code",
+      error: withCode(
+        "C0D0:error:0A00010B:SSL routines:ssl3_get_record:wrong version number:../deps/openssl/openssl/ssl/record/ssl3_record.c:354:",
+        "ERR_SSL_WRONG_VERSION_NUMBER",
+      ),
+      text: "ERR_SSL_WRONG_VERSION_NUMBER (wrong version number)",
+    },
+    {
+      what: "a certificate name error with OpenSSL-like text in a name",
+      error: withCode(
+        "Hostname/IP does not match certificate's altnames: Host: abc.example.com. is not in the cert's altnames: DNS::SSL routines:x:alice secret:",
+        "ERR_TLS_CERT_ALTNAME_INVALID",
+      ),
+      text: "ERR_TLS_CERT_ALTNAME_INVALID",
+    },
+    {
+      what: "a server error",
+      error: Object.assign(
+        new Error(
+          "default: Authentication failed: password is incorrect, or there is no user with such name.",
+        ),
+        { code: "516", type: "AUTHENTICATION_FAILED" },
+      ),
+      text: "ClickHouseError 516 AUTHENTICATION_FAILED",
+    },
+    {
+      what: "a message of the client",
+      error: new Error("Timeout error."),
+      text: "Error Timeout error.",
+    },
+    {
+      what: "a DNS error",
+      error: withCode("getaddrinfo ENOTFOUND abc.example.com", "ENOTFOUND"),
+      text: "ENOTFOUND",
+    },
+    {
+      what: "a code with a host name",
+      error: withCode("abc.example.com", "abc.example.com"),
+      text: "Error",
+    },
+    { what: "a text", error: "abc.example.com", text: "Error" },
+    { what: "undefined", error: undefined, text: "Error" },
+  ])("should describe $what with $text", ({ error, text }) => {
+    expect(describeError(error)).toEqual(text);
   });
 });
 

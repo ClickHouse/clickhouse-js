@@ -168,10 +168,12 @@ jobs:
           end="(\$|[[:space:]]|$esc)"
           if [ -f "$log" ]; then
             # Each record in the expected form, field by field. Not anchored:
-            # Vitest colors its output. Every "PQ-TLS " marker must start
-            # such a record: a record with its fields in another order is
-            # counted, but not read, and fails the step.
-            markers=$(grep -a -o 'PQ-TLS ' "$log" | wc -l)
+            # Vitest colors its output. Every "PQ-TLS" marker, with any
+            # separator after it (other than the "-" of PQ-TLS-TABLE), must
+            # start such a record: a record with its fields in another order
+            # or with another separator is counted, but not read, and fails
+            # the step.
+            markers=$(grep -a -o -E 'PQ-TLS([^-[:alnum:]]|$)' "$log" | wc -l)
             lines=$(grep -a -o -E "PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+([-+][^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1$end" "$log" | sed 's/[^[:alnum:]]$//' || true)
           fi
           hybrid='X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024'
@@ -202,7 +204,7 @@ jobs:
             # The table test logs the row of its table that it checked: it must
             # be the entry of the Node.js release line of this job, and each
             # handshake record must have a release of this line.
-            table_markers=$(grep -a -o 'PQ-TLS-TABLE ' "$log" | wc -l)
+            table_markers=$(grep -a -o -E 'PQ-TLS-TABLE([^[:alnum:]]|$)' "$log" | wc -l)
             table=$(grep -a -o -E "PQ-TLS-TABLE runtime=Node\.js line=[0-9]+ since=[^ ]+ version=[^ ]+ openssl=[^ ]+ hybrid_support=[^ ]+ checked$end" "$log" | sed 's/[^[:alnum:]]$//' || true)
             row="PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=$NODE_LINE\.[0-9]+\.[0-9]+ version=$NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? openssl=[^ ]+ hybrid_support=yes checked"
             if [ "$table_markers" -ne 1 ] || ! printf '%s\n' "$table" | grep -q -x -E "$row" || printf '%s\n' "$lines" | grep -q -v -E " stack=Node\.js $NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? OpenSSL "; then
