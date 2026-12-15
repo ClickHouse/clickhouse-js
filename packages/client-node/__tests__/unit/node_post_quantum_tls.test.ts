@@ -72,7 +72,7 @@ function firstHandshakeMessage(data: Buffer): Buffer | undefined {
   while (offset + 5 <= data.length) {
     if (data[offset] !== 22) {
       throw new Error(
-        "A TLS record before the ClientHello is not a handshake record",
+        "A TLS record before the end of the ClientHello is not a handshake record",
       );
     }
     const end = offset + 5 + data.readUInt16BE(offset + 3);
@@ -411,7 +411,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         const s = await startServer("SecP384r1MLKEM1024");
         const result = await create(s).ping();
         // Checked first: a runtime that offers SecP384r1MLKEM1024 by default
-        // connects, and this test does not apply to it.
+        // connects, and then the test fails here, not at the ping result.
         expect(s.clientHellos).toEqual([
           expect.objectContaining({
             groups: expect.not.arrayContaining([SecP384r1MLKEM1024]),
