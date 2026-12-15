@@ -97,10 +97,24 @@ function cannotPlace(what: string): Error {
   );
 }
 
-// Gives "yes", or "no:<reason>": the hybrid support that the table gives to
-// this runtime. A Node.js build that links the OpenSSL of the system (not an
-// official build) offers the groups of that OpenSSL.
-function expectedHybridSupport(): string {
+// The row of the table that applies to this runtime.
+interface TableRow {
+  // The release line (major version) of Node.js.
+  line: number;
+  // The entry that gives the hybrid support: the first release of the line
+  // with hybrid support, "none" for a line that is not in the table, or
+  // "system-OpenSSL-3.5.0" for a build that links the OpenSSL of the system.
+  since: string;
+  // "yes", or "no:<reason>".
+  support: string;
+}
+
+// Gives the row of the table for this runtime, with the hybrid support that
+// the table gives to it. A Node.js build that links the OpenSSL of the
+// system (not an official build) offers the groups of that OpenSSL.
+function expectedHybridSupport(): TableRow {
+  // SAFETY: process.versions only has string values; the entries that are
+  // not there are undefined, and each read below checks for undefined.
   const versions = process.versions as Record<string, string | undefined>;
   for (const runtime of ["bun", "deno"]) {
     if (versions[runtime] !== undefined) {
@@ -112,25 +126,34 @@ function expectedHybridSupport(): string {
   if (nodeVersion === undefined) {
     throw cannotPlace(`the Node.js version "${node}"`);
   }
+  const line = nodeVersion[0];
   if (process.config.variables.node_shared_openssl) {
     const openssl = versions["openssl"];
     const opensslVersion = parseVersion(openssl);
     if (opensslVersion === undefined) {
       throw cannotPlace(`the version "${openssl}" of the system OpenSSL`);
     }
+    const since = "system-OpenSSL-3.5.0";
     return compareVersions(opensslVersion, [3, 5, 0]) >= 0
-      ? "yes"
-      : `no:system-OpenSSL-${openssl}-before-3.5`;
+      ? { line, since, support: "yes" }
+      : { line, since, support: `no:system-OpenSSL-${openssl}-before-3.5` };
   }
-  const line = nodeVersion[0];
   const since = HybridSince.get(line);
   if (since !== undefined) {
+    // SAFETY: each entry of HybridSince is written as <major>.<minor>.<patch>,
+    // the form that parseVersion reads (with another form, compareVersions
+    // throws and the tests fail).
     return compareVersions(nodeVersion, parseVersion(since)!) >= 0
-      ? "yes"
-      : `no:Node.js-${node}-before-${since}`;
+      ? { line, since, support: "yes" }
+      : { line, since, support: `no:Node.js-${node}-before-${since}` };
   }
   const latestLine = Math.max(...HybridSince.keys());
-  return line > latestLine ? "yes" : `no:Node.js-${node}-line-not-in-the-table`;
+  return {
+    line,
+    since: "none",
+    support:
+      line > latestLine ? "yes" : `no:Node.js-${node}-line-not-in-the-table`,
+  };
 }
 
 // The names that getEphemeralKeyInfo() gives to the TLS group code points.
@@ -252,6 +275,8 @@ async function captureClientHello(
     });
     socket = Tls.connect({
       host: "127.0.0.1",
+      // SAFETY: the listener listens on a TCP address (the "listening"
+      // event above), so address() is an AddressInfo.
       port: (listener.address() as Net.AddressInfo).port,
       servername: "localhost",
       ...options,
@@ -284,20 +309,25 @@ const NoRetry = { retry: 0 };
 // after the ping.
 const LateConnectionWindowMs = 500;
 
-// The Cloud job stops after 5 minutes, and its steps before the tests take
-// up to about 1 minute: no wake-up ping starts after 2 minutes. A ping that
-// started before can end up to twice its request timeout later.
+// The Cloud job stops after 8 minutes. This test runs after the other Cloud
+// tests, which end up to about 3 minutes into the job. No wake-up ping starts
+// after 2 minutes, and a ping that started before can end up to twice its
+// request timeout (10 s) later.
 const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
-// stalled handshake fails a ping after about twice this time, so that the
-// test fails in the Cloud job, not after it stops (with group=unknown, the
-// test makes two checked pings, and each waits LateConnectionWindowMs more).
+// stalled handshake fails a ping after about twice this time (40 s). With
+// group=unknown, the test makes two checked pings, and each waits
+// LateConnectionWindowMs more. In the worst case, the test thus ends about
+// 3 min + 2 min 20 s + 81 s into the job, before the job stops.
 const CheckTimeoutMs = 20_000;
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
 // The certificate errors are the codes that Node.js gives to the OpenSSL
 // certificate verification errors.
 function isPermanentError(error: unknown): boolean {
+  // SAFETY: the code is read with ?. and only compared below: for a value
+  // that is not an ErrnoException (no code, or a code that is not a known
+  // text), the error is not permanent.
   const code = (error as NodeJS.ErrnoException)?.code ?? "";
   return (
     /^(EPROTO|ENOTFOUND|ERR_TLS_|ERR_SSL_|CERT_|CRL_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_|ERROR_IN_)/.test(
@@ -321,6 +351,8 @@ const ClientMessages = ["Timeout error.", "The user aborted a request."];
 // an error message can show host names (the names of a certificate, a DNS
 // name) or the text of a server response, which can name the user.
 function describeError(error: unknown): string {
+  // SAFETY: each field is unknown here, and is read with ?. and checked with
+  // typeof (or turned into a string) below.
   const err = error as
     | { code?: unknown; type?: unknown; name?: unknown; message?: unknown }
     | undefined;
@@ -329,7 +361,12 @@ function describeError(error: unknown): string {
   if (typeof err?.type === "string" && /^[A-Z0-9_]+$/.test(err.type)) {
     // A ClickHouseError: the server's error code and name.
     parts.push(`ClickHouseError ${String(err.code)} ${err.type}`);
-  } else if (typeof err?.code === "string" && /^[A-Z0-9_]+$/.test(err.code)) {
+  } else if (
+    typeof err?.code === "string" &&
+    // An OpenSSL error code can have a slash, such as
+    // ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE.
+    /^[A-Z0-9_/]+$/.test(err.code)
+  ) {
     parts.push(err.code);
   } else if (typeof err?.name === "string" && /^\w+$/.test(err.name)) {
     parts.push(err.name);
@@ -368,6 +405,9 @@ interface Handshake {
 }
 
 function groupOf(socket: Tls.TLSSocket): string {
+  // SAFETY: getEphemeralKeyInfo() gives null, {}, or an object with these
+  // optional fields (its type misses the TLSGroup name of Node.js 24.19.0 and
+  // 26.5.0); each field is read with ?. below.
   const info = socket.getEphemeralKeyInfo() as {
     type?: string;
     name?: string;
@@ -385,7 +425,8 @@ function isHybrid(group: string): boolean {
 
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
   it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
-    const expected = expectedHybridSupport();
+    const row = expectedHybridSupport();
+    const expected = row.support;
     const offer = await readClientHello({});
     // Each Node.js release offers X25519, the classical group of Cloud, by
     // default. Without it (or with an empty offer, which a reader that reads
@@ -402,17 +443,13 @@ describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
         `but the table of this test gives hybrid_support=${expected}: ` +
         `update the table (and the README)`,
     ).toBe(expected === "yes");
-    // The row of the table that this test checked: the release line and its
-    // entry (since=none for a line that is not in the table). The check
-    // step of the Cloud job requires the entry of the Node.js release line
-    // that the job selects: a setup change that installs another release
-    // would else check another row.
-    const line = parseVersion(process.versions.node)![0];
-    const since = process.config.variables.node_shared_openssl
-      ? "system-OpenSSL-3.5.0"
-      : (HybridSince.get(line) ?? "none");
+    // The row of the table that this test checked: the release line and the
+    // entry that gave the hybrid support (see TableRow). The check step of
+    // the Cloud job requires the entry of the Node.js release line that the
+    // job selects: a setup change that installs another release would else
+    // check another row.
     console.log(
-      `PQ-TLS-TABLE runtime=Node.js line=${line} since=${since}` +
+      `PQ-TLS-TABLE runtime=Node.js line=${row.line} since=${row.since}` +
         ` version=${process.versions.node} openssl=${process.versions.openssl}` +
         ` hybrid_support=${expected} checked`,
     );
@@ -465,7 +502,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // ping is printed, so that the log has the reason also when the job
     // stops.
     beforeAll(async () => {
-      support = expectedHybridSupport();
+      support = expectedHybridSupport().support;
       const offer = await readClientHello({});
       defaultHybridGroups = HybridGroups.filter((group) =>
         offer.groups.includes(group),
@@ -549,6 +586,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         );
       const restrictedSockets = new Set<Net.Socket>();
       const onSocket = (message: unknown) => {
+        // SAFETY: the net.client.socket channel gives { socket } for each
+        // socket of a client. A socket with no TLS is a net.Socket: it never
+        // emits secureConnect, so the TLS methods below run only on a
+        // TLSSocket.
         const socket = (message as { socket: Tls.TLSSocket }).socket;
         const connection: (typeof connections)[number] = { socket };
         connections.push(connection);
@@ -560,6 +601,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         });
       };
       const onRequestStart = (message: unknown) => {
+        // SAFETY: the http.client.request.start channel gives { request }
+        // with the ClientRequest that starts.
         const { request } = message as { request: Http.ClientRequest };
         request.once("response", () => {
           const socket = request.socket;

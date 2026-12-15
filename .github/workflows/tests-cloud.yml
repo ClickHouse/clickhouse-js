@@ -68,7 +68,10 @@ jobs:
     if: >-
       ${{ github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' ||
       (github.event.label.name == 'tests:run-cloud' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-    timeout-minutes: 5
+    # The steps up to the other Cloud tests end up to about 3 minutes into the
+    # job. When the service does not answer, the TLS key exchange test can take
+    # up to about 4 minutes more (see its wake-up and ping timeouts).
+    timeout-minutes: 8
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -136,11 +139,13 @@ jobs:
         # hybrid_support=no (the test gives no hybrid support to the Node.js
         # release of the job). It also fails when the Cloud test and the table
         # test did not both pass in the results of the test run (a test was
-        # renamed, skipped or filtered out), and when the table test did not
-        # check the row of the Node.js release line that the job selects, or a
-        # handshake used another release (a setup change that installs another
-        # Node.js release). A classical Cloud endpoint fails the job until the
-        # hybrid rollout reaches it.
+        # renamed, skipped or filtered out). It fails when the table test did
+        # not log, once, the table entry of the Node.js release line that the
+        # job selects (matrix.node, a bare major version), or a handshake used
+        # another release: a setup change that installs another Node.js
+        # release, a line with no entry in the table, or a build that links the
+        # OpenSSL of the system. A classical Cloud endpoint fails the job until
+        # the hybrid rollout reaches it.
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         env:
           NODE_LINE: ${{ matrix.node }}
@@ -188,7 +193,13 @@ jobs:
             if [ "$table_markers" -ne 1 ] || ! printf '%s\n' "$table" | grep -q -x -E "$row" || printf '%s\n' "$lines" | grep -q -v -E " stack=Node\.js $NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? OpenSSL "; then
               rows=$(printf '%s' "$table" | sed 's/^PQ-TLS-TABLE //' | tr '\n' ';')
               stacks=$(printf '%s\n' "$lines" | grep -o 'stack=Node\.js [^ ]*' | sed 's/^stack=//' | sort -u | tr '\n' ';')
-              echo "::error::This job selects Node.js $NODE_LINE. The TLS key exchange test must log, once, the table row of Node.js $NODE_LINE with its entry and hybrid_support=yes, and handshakes of Node.js $NODE_LINE only. It logged $table_markers table rows (${rows:-none in the expected form}) and handshakes of ${stacks:-none}."
+              if [ "$table_markers" -eq 1 ] && printf '%s\n' "$table" | grep -q -E "^PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=none "; then
+                echo "::error::The table of the test has no entry for the Node.js $NODE_LINE release line of this job: add the first $NODE_LINE release with hybrid post-quantum TLS support to the table of the test (and the README)."
+              elif [ "$table_markers" -eq 1 ] && printf '%s\n' "$table" | grep -q -E "^PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=system-OpenSSL-"; then
+                echo "::error::The Node.js build of this job links the OpenSSL of the system ($rows): the Cloud job needs an official Node.js build, whose OpenSSL the table of the test gives."
+              else
+                echo "::error::This job selects Node.js $NODE_LINE. The TLS key exchange test must log, once, the table row of Node.js $NODE_LINE with its entry and hybrid_support=yes, and handshakes of Node.js $NODE_LINE only. It logged $table_markers table rows (${rows:-none in the expected form}) and handshakes of ${stacks:-none}."
+              fi
               exit 1
             fi
             exit 0
@@ -197,7 +208,7 @@ jobs:
           if [ -n "$support" ] && grep -a -q 'update the table' "$log"; then
             echo "::error::The table of the test gives no hybrid post-quantum TLS support to the Node.js release of this job ($support), but the runtime offers X25519MLKEM768: update the table of the test."
           elif [ -n "$support" ] && [ "${support#*system-OpenSSL}" != "$support" ]; then
-            echo "::error::The Node.js build of this job links a system OpenSSL before 3.5 ($support): the Cloud job needs OpenSSL 3.5 or later."
+            echo "::error::The Node.js build of this job links a system OpenSSL before 3.5 ($support): the Cloud job needs an official Node.js build with OpenSSL 3.5 or later."
           elif [ -n "$support" ]; then
             echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
           elif [ -f "$log" ] && grep -a -q 'cannot place' "$log"; then
