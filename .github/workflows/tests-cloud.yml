@@ -136,9 +136,14 @@ jobs:
         # hybrid_support=no (the test gives no hybrid support to the Node.js
         # release of the job). It also fails when the Cloud test and the table
         # test did not both pass in the results of the test run (a test was
-        # renamed, skipped or filtered out). A classical Cloud endpoint fails
-        # the job until the hybrid rollout reaches it.
+        # renamed, skipped or filtered out), and when the table test did not
+        # check the row of the Node.js release line that the job selects, or a
+        # handshake used another release (a setup change that installs another
+        # Node.js release). A classical Cloud endpoint fails the job until the
+        # hybrid rollout reaches it.
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          NODE_LINE: ${{ matrix.node }}
         run: |
           log="$RUNNER_TEMP/tls-key-exchange.log"
           results="$RUNNER_TEMP/tls-key-exchange.json"
@@ -168,6 +173,18 @@ jobs:
                 exit 1
               fi
             done
+            # The table test logs the row of its table that it checked: it must
+            # be the row of the Node.js release line of this job, and each
+            # handshake record must have a release of this line.
+            table_markers=$(grep -a -o 'PQ-TLS-TABLE ' "$log" | wc -l)
+            table=$(grep -a -o -E 'PQ-TLS-TABLE runtime=Node\.js line=[0-9]+ version=[^ ]+ openssl=[^ ]+ hybrid_support=[^ ]+ checked' "$log" || true)
+            row="PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE version=$NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? openssl=[^ ]+ hybrid_support=yes checked"
+            if [ "$table_markers" -ne 1 ] || ! printf '%s\n' "$table" | grep -q -x -E "$row" || printf '%s\n' "$lines" | grep -q -v -E " stack=Node\.js $NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? OpenSSL "; then
+              rows=$(printf '%s' "$table" | sed 's/^PQ-TLS-TABLE //' | tr '\n' ';')
+              stacks=$(printf '%s\n' "$lines" | grep -o 'stack=Node\.js [^ ]*' | sed 's/^stack=//' | sort -u | tr '\n' ';')
+              echo "::error::This job selects Node.js $NODE_LINE. The TLS key exchange test must log the table row of Node.js $NODE_LINE with hybrid_support=yes once, and handshakes of Node.js $NODE_LINE only. It logged $table_markers table rows (${rows:-none}) and handshakes of ${stacks:-none}."
+              exit 1
+            fi
             exit 0
           fi
           support=$(printf '%s' "$lines" | grep -o 'hybrid_support=no[^ ]*' | head -n 1 || true)

@@ -279,6 +279,11 @@ async function readClientHello(
 // TLS 1.2 or classical handshake: the checked test does not retry.
 const NoRetry = { retry: 0 };
 
+// A connection that the client starts in the background after a checked
+// ping ends is counted too: the test counts the connections for this time
+// after the ping.
+const LateConnectionWindowMs = 500;
+
 // The Cloud job stops after 5 minutes, and its steps before the tests take
 // up to about 1 minute: no wake-up ping starts after 2 minutes. A ping that
 // started before can end up to twice its request timeout later.
@@ -397,6 +402,15 @@ describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
         `but the table of this test gives hybrid_support=${expected}: ` +
         `update the table (and the README)`,
     ).toBe(expected === "yes");
+    // The row of the table that this test checked. The check step of the
+    // Cloud job requires the row of the Node.js release line that the job
+    // selects: a setup change that installs another release would else
+    // check another row.
+    console.log(
+      `PQ-TLS-TABLE runtime=Node.js line=${parseVersion(process.versions.node)![0]}` +
+        ` version=${process.versions.node} openssl=${process.versions.openssl}` +
+        ` hybrid_support=${expected} checked`,
+    );
   });
 });
 
@@ -505,9 +519,12 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // socket when its handshake completes. Each completed handshake is
     // logged before a check can fail, so that the log has its group also
     // when the ping fails. The ping must use exactly one new connection: a
-    // failed handshake before a good one is also a connection. Each test
-    // file runs in its own worker, so the channels see only the connections
-    // of this test. With a restricted agent, the ping must use a socket of
+    // failed handshake before a good one is also a connection, and so is a
+    // connection that the client starts up to LateConnectionWindowMs after
+    // the ping ends. A connection counts when the client creates its socket,
+    // so a connection with no TLS counts at once. Each test file runs in its
+    // own worker, so the channels see only the connections of this test.
+    // With a restricted agent, the ping must use a socket of
     // this agent. The agent offers only one group, so a completed handshake
     // on its socket used this group: it is logged for group=unknown.
     async function pingAndReadHandshake(
@@ -556,6 +573,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       let result: PingResult;
       try {
         result = await c.ping();
+        await sleep(LateConnectionWindowMs);
       } finally {
         DiagnosticsChannel.unsubscribe("net.client.socket", onSocket);
         DiagnosticsChannel.unsubscribe(
