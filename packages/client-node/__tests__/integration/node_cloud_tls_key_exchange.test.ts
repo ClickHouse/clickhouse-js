@@ -50,7 +50,10 @@ const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
 // The classical group of the default key shares (see above).
 const ClassicalGroup = "X25519";
 
-const strict = process.env["CH_EXPECT_HYBRID_KEX"] === "1";
+// Empty or 0: off. Another value fails the test (beforeAll), so that a
+// wrong value does not turn strict mode off with no error.
+const strictValue = process.env["CH_EXPECT_HYBRID_KEX"] ?? "";
+const strict = strictValue === "1";
 // A retry can connect to another endpoint of the service, and hide a
 // TLS 1.2 or classical handshake: the checked tests do not retry.
 const NoRetry = { retry: 0 };
@@ -201,6 +204,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // certificate or DNS error stops the wake-up at once. Each failed ping
     // is printed, so that the log has the reason also when the job stops.
     beforeAll(async () => {
+      if (!["", "0", "1"].includes(strictValue)) {
+        throw new Error("CH_EXPECT_HYBRID_KEX must be empty, 0 or 1");
+      }
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
       const wakeUpClient = createCloudClient(10_000);
@@ -290,10 +296,14 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       const onRequestStart = (message: unknown) => {
         const { request } = message as { request: Http.ClientRequest };
         request.once("response", () => {
-          responseSockets.push(request.socket);
+          const socket = request.socket;
+          if (socket === null) {
+            return;
+          }
+          responseSockets.push(socket);
           // The agent still holds the socket while the response is read.
-          if (isRestrictedSocket(request.socket)) {
-            restrictedSockets.add(request.socket);
+          if (isRestrictedSocket(socket)) {
+            restrictedSockets.add(socket);
           }
         });
       };
