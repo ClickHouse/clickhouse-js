@@ -20,21 +20,72 @@ const key = fs.readFileSync(`${certsPath}/localhost.key`);
 
 // TLS group code points (IANA "TLS Supported Groups" registry).
 const X25519 = 0x001d;
+const P521 = 0x0019;
+const SecP256r1MLKEM768 = 0x11eb;
 const X25519MLKEM768 = 0x11ec;
 const SecP384r1MLKEM1024 = 0x11ed;
+const hybridGroups = [SecP256r1MLKEM768, X25519MLKEM768, SecP384r1MLKEM1024];
+
+const bunVersion = process.versions.bun;
+const isBun = bunVersion !== undefined;
+
+function versionAtLeast(version: string, minimum: number[]): boolean {
+  const parts = version.split(".").map((part) => parseInt(part, 10) || 0);
+  for (const [i, min] of minimum.entries()) {
+    const part = parts[i] ?? 0;
+    if (part !== min) {
+      return part > min;
+    }
+  }
+  return true;
+}
 
 // The client does not set the TLS groups: it offers the default groups of the
-// OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
-// the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and 24.5+).
-// Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
-// check also skips the hybrid cases on Bun. (Bun's https server also emits no
-// tlsClientError event, which the refusal cases below need.)
-function isMLKEMSupported(): boolean {
-  const [major = 0, minor = 0] = (process.versions.openssl ?? "")
-    .split(".")
-    .map((part) => parseInt(part, 10));
-  return major > 3 || (major === 3 && minor >= 5);
+// runtime. This fixed table says whether the runtime offers the hybrid
+// post-quantum group X25519MLKEM768 by default. A test below compares it
+// with what the runtime does, so that a runtime that gets the group (for
+// example, by a backport) or loses it fails the test until the table is
+// updated.
+// - Node.js: OpenSSL 3.5 is the first release that supports X25519MLKEM768
+//   (Node.js 22.20+, 24.5+ and 26).
+// - Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0. Bun
+//   1.4.1 is the first release that offers X25519MLKEM768 by default.
+function hybridSupportOfRuntime(): { runtime: string; supported: boolean } {
+  if (bunVersion !== undefined) {
+    return {
+      runtime: `Bun ${bunVersion}`,
+      supported: versionAtLeast(bunVersion, [1, 4, 1]),
+    };
+  }
+  const openssl = process.versions.openssl ?? "";
+  return {
+    runtime: `Node.js ${process.version} with OpenSSL ${openssl}`,
+    supported: versionAtLeast(openssl, [3, 5]),
+  };
 }
+const hybridSupport = hybridSupportOfRuntime();
+
+// The tests of X25519MLKEM768 need a test server that accepts only the
+// groups of its ecdhCurve option. Bun's https server ignores this option
+// before Bun 1.4.4.
+const serverHonorsEcdhCurve =
+  bunVersion === undefined || versionAtLeast(bunVersion, [1, 4, 4]);
+const runHybridTests = hybridSupport.supported && serverHonorsEcdhCurve;
+
+// Bun's https server emits no tlsClientError event, so the tests check the
+// reason of a refused handshake only on Node.js. On Bun, the recorded
+// ClientHellos are the check.
+const serverReportsTlsErrors = !isBun;
+const noSuitableKeyShare = serverReportsTlsErrors
+  ? expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" })
+  : undefined;
+
+// A group that the test server can use and that the client does not offer
+// by default. Bun's BoringSSL cannot serve SecP384r1MLKEM1024, and Node.js
+// offers P-521 by default.
+const groupNotOffered = isBun
+  ? { name: "P-521", code: P521 }
+  : { name: "SecP384r1MLKEM1024", code: SecP384r1MLKEM1024 };
 
 // The groups that a TLS ClientHello offers: the supported_groups extension,
 // and the groups of the key_share extension, in the order of the client.
@@ -312,8 +363,12 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     expect(code, stderr).toBe(0);
   }
 
-  // Resolves with undefined when the server reports no TLS error in time.
+  // Resolves with undefined when the server reports no TLS error in time,
+  // and at once when the server cannot report one.
   function nextTlsClientError(s: TestServer): Promise<Error | undefined> {
+    if (!serverReportsTlsErrors) {
+      return Promise.resolve(undefined);
+    }
     return new Promise((resolve) => {
       const timer = setTimeout(() => resolve(undefined), 5_000);
       s.https.once("tlsClientError", (err: Error) => {
@@ -323,7 +378,49 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     });
   }
 
-  describe.skipIf(!isMLKEMSupported())("X25519MLKEM768", () => {
+  function onlyClientHello(s: TestServer): ClientHello {
+    expect(s.clientHellos).toHaveLength(1);
+    const [hello] = s.clientHellos;
+    if (hello === undefined || hello instanceof Error) {
+      throw hello ?? new Error("No ClientHello");
+    }
+    return hello;
+  }
+
+  const hex = (codes: number[]): string =>
+    codes.map((code) => `0x${code.toString(16).padStart(4, "0")}`).join(", ");
+
+  // The tests of X25519MLKEM768 below need a test server with that group,
+  // which a runtime without it cannot make. So the table is checked against
+  // the default ClientHello of the runtime, which every runtime can send.
+  it("should offer X25519MLKEM768 by default exactly on the runtimes that the table marks", async () => {
+    const s = await startServer("X25519");
+    await runtimeDefaultHandshake(s);
+    const hello = onlyClientHello(s);
+    const offered = {
+      hybridGroups: hello.groups.filter((group) =>
+        hybridGroups.includes(group),
+      ),
+      hybridKeyShare: hello.keyShares.includes(X25519MLKEM768),
+    };
+    expect(
+      offered,
+      `The table in hybridSupportOfRuntime() says that ${hybridSupport.runtime} ` +
+        `${hybridSupport.supported ? "offers" : "does not offer"} X25519MLKEM768 ` +
+        `by default, but its default ClientHello offers the groups ` +
+        `[${hex(hello.groups)}] with key shares for [${hex(hello.keyShares)}]. ` +
+        `Update the table.`,
+    ).toEqual(
+      hybridSupport.supported
+        ? {
+            hybridGroups: expect.arrayContaining([X25519MLKEM768]),
+            hybridKeyShare: true,
+          }
+        : { hybridGroups: [], hybridKeyShare: false },
+    );
+  });
+
+  describe.runIf(runHybridTests)("X25519MLKEM768", () => {
     // The ways to give the client the TLS settings: the tls option (basic and
     // mutual TLS), and a custom HTTPS agent with no ecdhCurve option. The
     // server does not ask for the client certificate of mutual TLS.
@@ -408,13 +505,13 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     it.each(clients)(
       "should not try other groups when the server refuses the default groups ($connection)",
       async ({ create }) => {
-        const s = await startServer("SecP384r1MLKEM1024");
+        const s = await startServer(groupNotOffered.name);
         const result = await create(s).ping();
-        // Checked first: a runtime that offers SecP384r1MLKEM1024 by default
+        // Checked first: a runtime that offers this group by default
         // connects, and then the test fails here, not at the ping result.
         expect(s.clientHellos).toEqual([
           expect.objectContaining({
-            groups: expect.not.arrayContaining([SecP384r1MLKEM1024]),
+            groups: expect.not.arrayContaining([groupNotOffered.code]),
             keyShares: expect.arrayContaining([X25519MLKEM768]),
           }),
         ]);
@@ -431,9 +528,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       expect(await tlsHandshake(s, { ecdhCurve: "X25519" })).toBeInstanceOf(
         Error,
       );
-      expect(await serverError).toEqual(
-        expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" }),
-      );
+      expect(await serverError).toEqual(noSuitableKeyShare);
       expect(s.clientHellos).toEqual([
         { groups: [X25519], keyShares: [X25519] },
       ]);
@@ -464,9 +559,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         success: false,
         error: expect.any(Error),
       });
-      expect(await serverError).toEqual(
-        expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" }),
-      );
+      expect(await serverError).toEqual(noSuitableKeyShare);
       expect(s.clientHellos).toEqual([
         { groups: [X25519], keyShares: [X25519] },
       ]);
