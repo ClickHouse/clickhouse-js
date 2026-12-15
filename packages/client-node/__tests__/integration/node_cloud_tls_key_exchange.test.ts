@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import * as DiagnosticsChannel from "node:diagnostics_channel";
+import { once } from "node:events";
 import type Http from "node:http";
 import Https from "node:https";
-import type Net from "node:net";
+import Net from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import type Tls from "node:tls";
+import Tls from "node:tls";
 import {
   ClickHouseLogLevel,
   createClient,
@@ -28,10 +29,11 @@ import { TestEnv, isOnEnv } from "@test/utils/test_env";
 // X25519MLKEM768 and X25519 only, and Cloud keeps X25519 as its classical
 // group: a classical Cloud endpoint selects X25519 with no HelloRetryRequest.
 // Node.js does not show a HelloRetryRequest, so the test cannot tell a group
-// that the server asked for from a group that the client sent. Thus another
-// classical group (for example P-256 or P-384) fails the test also when
-// strict mode is off: with Cloud, it means that the client did not send the
-// default key shares.
+// that the server asked for from a group that the client sent. Thus the test
+// passes only the hybrid groups and the classical groups of the default key
+// shares, also when strict mode is off. It reads these key shares at run
+// time, from the ClientHello of tls.connect() with the default settings to a
+// local listener: a release of Node.js can change them.
 //
 // Each connection logs one line, with the same keys in each ClickHouse client:
 //   PQ-TLS protocol=https tls=<version> group=<group> hybrid_support=<yes|no:<reason>>
@@ -47,8 +49,146 @@ import { TestEnv, isOnEnv } from "@test/utils/test_env";
 const HybridGroup = "X25519MLKEM768";
 // The hybrid ML-KEM groups of OpenSSL 3.5.
 const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
-// The classical group of the default key shares (see above).
-const ClassicalGroup = "X25519";
+
+// The names that getEphemeralKeyInfo() gives to the TLS group code points.
+const GroupNames = new Map<number, string>([
+  [0x0017, "prime256v1"],
+  [0x0018, "secp384r1"],
+  [0x0019, "secp521r1"],
+  [0x001d, "X25519"],
+  [0x001e, "X448"],
+  [0x0100, "ffdhe2048"],
+  [0x0101, "ffdhe3072"],
+  [0x0102, "ffdhe4096"],
+  [0x0103, "ffdhe6144"],
+  [0x0104, "ffdhe8192"],
+  [0x11eb, "SecP256r1MLKEM768"],
+  [0x11ec, "X25519MLKEM768"],
+  [0x11ed, "SecP384r1MLKEM1024"],
+]);
+
+function groupName(codePoint: number): string {
+  return (
+    GroupNames.get(codePoint) ?? `0x${codePoint.toString(16).padStart(4, "0")}`
+  );
+}
+
+interface ClientHello {
+  // The supported_groups extension.
+  groups: string[];
+  // The groups of the key_share extension.
+  keyShares: string[];
+}
+
+// Reads the groups of a TLS ClientHello from the first bytes that a client
+// sends. The ClientHello can be split over more than one handshake record.
+// Gives undefined while the bytes do not have the complete ClientHello.
+function parseClientHello(data: Buffer): ClientHello | undefined {
+  let message = Buffer.alloc(0);
+  let offset = 0;
+  while (offset + 5 <= data.length) {
+    if (data[offset] !== 22) {
+      throw new Error("not a TLS handshake record");
+    }
+    const end = offset + 5 + data.readUInt16BE(offset + 3);
+    if (end > data.length) {
+      return undefined;
+    }
+    message = Buffer.concat([message, data.subarray(offset + 5, end)]);
+    offset = end;
+    if (message.length >= 4 && message.length >= 4 + message.readUIntBE(1, 3)) {
+      break;
+    }
+  }
+  if (message.length < 4 || message.length < 4 + message.readUIntBE(1, 3)) {
+    return undefined;
+  }
+  if (message[0] !== 1) {
+    throw new Error("not a ClientHello");
+  }
+  const hello = message.subarray(4, 4 + message.readUIntBE(1, 3));
+  // legacy_version, random, session ID, cipher suites, compression methods
+  let p = 2 + 32;
+  p += 1 + hello.readUInt8(p);
+  p += 2 + hello.readUInt16BE(p);
+  p += 1 + hello.readUInt8(p);
+  const extensionsEnd = p + 2 + hello.readUInt16BE(p);
+  p += 2;
+  const result: ClientHello = { groups: [], keyShares: [] };
+  while (p + 4 <= extensionsEnd) {
+    const type = hello.readUInt16BE(p);
+    const body = hello.subarray(p + 4, p + 4 + hello.readUInt16BE(p + 2));
+    if (type === 10) {
+      for (let q = 2; q + 2 <= body.length; q += 2) {
+        result.groups.push(groupName(body.readUInt16BE(q)));
+      }
+    } else if (type === 51) {
+      for (let q = 2; q + 4 <= body.length; q += 4 + body.readUInt16BE(q + 2)) {
+        result.keyShares.push(groupName(body.readUInt16BE(q)));
+      }
+    }
+    p += 4 + body.length;
+  }
+  return result;
+}
+
+// Gives the first bytes of tls.connect() with the given options, up to the
+// end of its ClientHello, sent to a local listener that never answers.
+async function captureClientHello(
+  options: Tls.ConnectionOptions,
+): Promise<Buffer> {
+  const listener = Net.createServer();
+  listener.listen(0, "127.0.0.1");
+  await once(listener, "listening");
+  let socket: Tls.TLSSocket | undefined;
+  try {
+    const hello = new Promise<Buffer>((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("no ClientHello in 5 s")),
+        5_000,
+      );
+      listener.once("connection", (connection: Net.Socket) => {
+        let data = Buffer.alloc(0);
+        connection.on("error", () => {});
+        connection.on("data", (chunk: Buffer) => {
+          data = Buffer.concat([data, chunk]);
+          try {
+            if (parseClientHello(data) !== undefined) {
+              clearTimeout(timer);
+              resolve(data);
+              connection.destroy();
+            }
+          } catch (error) {
+            clearTimeout(timer);
+            reject(error);
+            connection.destroy();
+          }
+        });
+      });
+    });
+    socket = Tls.connect({
+      host: "127.0.0.1",
+      port: (listener.address() as Net.AddressInfo).port,
+      servername: "localhost",
+      ...options,
+    });
+    socket.on("error", () => {});
+    return await hello;
+  } finally {
+    socket?.destroy();
+    listener.close();
+  }
+}
+
+async function readClientHello(
+  options: Tls.ConnectionOptions,
+): Promise<ClientHello> {
+  const hello = parseClientHello(await captureClientHello(options));
+  if (hello === undefined) {
+    throw new Error("incomplete ClientHello");
+  }
+  return hello;
+}
 
 // Empty or 0: off. Another value fails the test (beforeAll), so that a
 // wrong value does not turn strict mode off with no error.
@@ -174,6 +314,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
   () => {
     let host: string;
     let password: string;
+    // The key share groups of tls.connect() with the default settings.
+    let defaultKeyShares: string[];
     let client: ClickHouseClient | undefined;
     let agent: Https.Agent | undefined;
 
@@ -206,6 +348,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     beforeAll(async () => {
       if (!["", "0", "1"].includes(strictValue)) {
         throw new Error("CH_EXPECT_HYBRID_KEX must be empty, 0 or 1");
+      }
+      defaultKeyShares = (await readClientHello({})).keyShares;
+      if (defaultKeyShares.length === 0) {
+        throw new Error("tls.connect() sent no key share");
       }
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
@@ -364,8 +510,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         expect(handshake.protocol).toEqual("TLSv1.3");
         // Node.js 22 gives no name for a hybrid group: "unknown".
         expect(
-          [...HybridGroups, ClassicalGroup, "unknown"],
-          `the handshake used ${handshake.group}, a group that the client does not send a key share for by default`,
+          [...HybridGroups, ...defaultKeyShares, "unknown"],
+          `the handshake used ${handshake.group}; with the default settings, ` +
+            `tls.connect() sends key shares for ${defaultKeyShares.join(", ")}`,
         ).toContain(handshake.group);
         if (
           strict &&
@@ -412,3 +559,45 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     );
   },
 );
+
+describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
+  it("should read the key shares, not the offered groups", async () => {
+    expect(await readClientHello({ ecdhCurve: "X25519:prime256v1" })).toEqual({
+      groups: ["X25519", "prime256v1"],
+      keyShares: ["X25519"],
+    });
+  });
+
+  it.skipIf(hybridSupport() !== "yes")(
+    "should read two key shares",
+    async () => {
+      expect(
+        await readClientHello({ ecdhCurve: `*${HybridGroup}:*X25519` }),
+      ).toEqual({
+        groups: [HybridGroup, "X25519"],
+        keyShares: [HybridGroup, "X25519"],
+      });
+    },
+  );
+
+  it("should read a ClientHello that is split over two records", async () => {
+    const data = await captureClientHello({});
+    const fragment = data.subarray(5, 5 + data.readUInt16BE(3));
+    const half = Math.floor(fragment.length / 2);
+    const record = (part: Buffer) =>
+      Buffer.concat([
+        data.subarray(0, 3),
+        Buffer.from([part.length >> 8, part.length & 0xff]),
+        part,
+      ]);
+    const split = Buffer.concat([
+      record(fragment.subarray(0, half)),
+      record(fragment.subarray(half)),
+    ]);
+    expect(parseClientHello(split)).toEqual(parseClientHello(data));
+    expect(parseClientHello(split)?.keyShares.length).toBeGreaterThan(0);
+    expect(parseClientHello(split.subarray(0, split.length - 1))).toBe(
+      undefined,
+    );
+  });
+});
