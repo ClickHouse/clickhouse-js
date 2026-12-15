@@ -21,7 +21,10 @@ const key = fs.readFileSync(`${certsPath}/localhost.key`);
 // TLS group code points (IANA "TLS Supported Groups" registry).
 const X25519 = 0x001d;
 const P256 = 0x0017;
+const P384 = 0x0018;
 const P521 = 0x0019;
+const ffdhe2048 = 0x0100;
+const ffdhe8192 = 0x0104;
 const SecP256r1MLKEM768 = 0x11eb;
 const X25519MLKEM768 = 0x11ec;
 const SecP384r1MLKEM1024 = 0x11ed;
@@ -116,6 +119,12 @@ const serverHonorsEcdhCurve =
 const runHybridTests =
   hybridSupport.supported !== false && serverHonorsEcdhCurve;
 
+// Bun's TLS client ignores the ecdhCurve option and tls.DEFAULT_ECDH_CURVE
+// before Bun 1.4.0.
+const clientHonorsEcdhCurve =
+  bunVersion === undefined ||
+  versionAtLeast(bunVersion, bunVersionText, [1, 4, 0]) !== false;
+
 // Bun's https server emits no tlsClientError event, so the tests check the
 // reason of a refused handshake only on Node.js. On Bun, the recorded
 // ClientHellos are the check.
@@ -124,12 +133,16 @@ const noSuitableKeyShare = serverReportsTlsErrors
   ? expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" })
   : undefined;
 
-// A group that the test server can use and that the client does not offer
-// by default. Bun's BoringSSL cannot serve SecP384r1MLKEM1024, and Node.js
-// offers P-521 by default.
-const groupNotOffered = isBun
-  ? { name: "P-521", code: P521 }
-  : { name: "SecP384r1MLKEM1024", code: SecP384r1MLKEM1024 };
+// The groups that the test server can use alone, for a server that refuses
+// the default groups of the client. Bun's BoringSSL can serve none of the
+// groups of the Node.js list, and Node.js offers P-521 by default.
+const refusalGroups = isBun
+  ? [{ name: "P-521", code: P521 }]
+  : [
+      { name: "SecP384r1MLKEM1024", code: SecP384r1MLKEM1024 },
+      { name: "SecP256r1MLKEM768", code: SecP256r1MLKEM768 },
+      { name: "ffdhe8192", code: ffdhe8192 },
+    ];
 
 // The groups that a TLS ClientHello offers: the supported_groups extension,
 // and the groups of the key_share extension, in the order of the client.
@@ -239,6 +252,23 @@ async function closeServer(s: Net.Server): Promise<void> {
   );
 }
 
+async function stopServer(s: TestServer): Promise<void> {
+  for (const socket of s.sockets) {
+    socket.destroy();
+  }
+  try {
+    if (s.proxy.listening) {
+      await closeServer(s.proxy);
+    }
+  } finally {
+    if (s.https.listening) {
+      await closeServer(s.https);
+    }
+  }
+}
+
+const runtimeDefaultEcdhCurve = Tls.DEFAULT_ECDH_CURVE;
+
 describe("[Node.js] TLS 1.3 key exchange", () => {
   let server: TestServer | undefined;
   let client: ClickHouseClient | undefined;
@@ -253,6 +283,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   });
 
   afterEach(async () => {
+    Tls.DEFAULT_ECDH_CURVE = runtimeDefaultEcdhCurve;
     const c = client;
     const s = server;
     client = undefined;
@@ -261,18 +292,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       await c?.close();
     } finally {
       if (s !== undefined) {
-        for (const socket of s.sockets) {
-          socket.destroy();
-        }
-        try {
-          if (s.proxy.listening) {
-            await closeServer(s.proxy);
-          }
-        } finally {
-          if (s.https.listening) {
-            await closeServer(s.https);
-          }
-        }
+        await stopServer(s);
       }
     }
   });
@@ -281,8 +301,13 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // handshake completes only if the client offers this group. Node.js cannot
   // report the groups of a connection, so the clients connect to a TCP proxy
   // in front of the HTTPS server. The proxy counts the TLS connections and
-  // reads the ClientHello of each one.
-  async function startServer(ecdhCurve: string): Promise<TestServer> {
+  // reads the ClientHello of each one. With closeAfterClientHello, the proxy
+  // closes each connection after its ClientHello and does not connect to the
+  // HTTPS server.
+  async function startServer(
+    ecdhCurve: string,
+    { closeAfterClientHello = false } = {},
+  ): Promise<TestServer> {
     const https = Https.createServer(
       {
         cert,
@@ -299,16 +324,11 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     const s: TestServer = {
       https,
       proxy: Net.createServer((downstream) => {
-        const upstream = Net.connect(portOf(https), "127.0.0.1");
-        const pairs: Array<[Net.Socket, Net.Socket]> = [
-          [downstream, upstream],
-          [upstream, downstream],
-        ];
-        for (const [socket, other] of pairs) {
+        const track = (socket: Net.Socket, other?: Net.Socket) => {
           s.sockets.add(socket);
           socket.once("close", () => s.sockets.delete(socket));
-          socket.on("error", () => other.destroy());
-        }
+          socket.on("error", () => other?.destroy());
+        };
         const entry =
           s.clientHellos.push(new Error("No complete ClientHello")) - 1;
         let received = Buffer.alloc(0);
@@ -325,8 +345,18 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
               err instanceof Error ? err : new Error(String(err));
           }
           downstream.off("data", readClientHello);
+          if (closeAfterClientHello) {
+            downstream.end();
+          }
         };
         downstream.on("data", readClientHello);
+        if (closeAfterClientHello) {
+          track(downstream);
+          return;
+        }
+        const upstream = Net.connect(portOf(https), "127.0.0.1");
+        track(downstream, upstream);
+        track(upstream, downstream);
         downstream.pipe(upstream);
         upstream.pipe(downstream);
       }),
@@ -379,12 +409,19 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // tls.DEFAULT_ECDH_CURVE) cannot change the reference too. The reference
   // sends TLS records of at most 512 bytes, so that the proxy must join the
   // ClientHello from several records. The record size does not change the
-  // groups.
-  async function runtimeDefaultHandshake(s: TestServer): Promise<void> {
+  // groups. With defaultEcdhCurve, the new process first sets
+  // tls.DEFAULT_ECDH_CURVE to it.
+  async function runtimeDefaultHandshake(
+    s: TestServer,
+    defaultEcdhCurve?: string,
+  ): Promise<void> {
     const script = [
       'const tls = require("node:tls");',
       'const fs = require("node:fs");',
-      "const [port, caPath] = process.argv.slice(1);",
+      "const [port, caPath, defaultEcdhCurve] = process.argv.slice(1);",
+      "if (defaultEcdhCurve !== undefined) {",
+      "  tls.DEFAULT_ECDH_CURVE = defaultEcdhCurve;",
+      "}",
       "const socket = tls.connect(",
       '  { host: "127.0.0.1", port: Number(port), ca: fs.readFileSync(caPath) },',
       "  () => socket.end(),",
@@ -405,6 +442,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         script,
         String(portOf(s.proxy)),
         Path.resolve(certsPath, "localhost.crt"),
+        ...(defaultEcdhCurve === undefined ? [] : [defaultEcdhCurve]),
       ],
       { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 },
     );
@@ -467,8 +505,8 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     expect(hybridSupportOfRuntime(v).supported).toBe(supported);
   });
 
-  // The tests below compare the ClientHellos that the proxy records. This
-  // test checks the recorder: it sends group lists whose key shares follow
+  // The tests below compare the ClientHellos that the proxy records. These
+  // tests check the recorder: they send group lists whose key shares follow
   // from the documented rules of the TLS library, so that the expected values
   // do not come from the parser.
   // - OpenSSL (Node.js) sends a key share for each group with the prefix "*".
@@ -479,66 +517,68 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   //   group, and for the first group of the other kind (post-quantum or
   //   classical) in the list (ssl/extensions.cc).
   // A recorder that returns the offered groups as the key shares, only the
-  // first group or the first key share, or the key shares in another order,
-  // fails here.
-  const tlsLibrary = isBun ? "BoringSSL" : "OpenSSL";
-  it.each(
-    [
-      {
-        library: "OpenSSL",
-        needsHybrid: false,
-        ecdhCurve: "P-256:X25519",
-        groups: [P256, X25519],
-        keyShares: [P256],
+  // first group or the first key share, the key shares in another order, or
+  // only the groups that the other tests name, fails here.
+  describe.runIf(clientHonorsEcdhCurve)("ClientHello recorder", () => {
+    const tlsLibrary = isBun ? "BoringSSL" : "OpenSSL";
+    it.each(
+      [
+        {
+          library: "OpenSSL",
+          needsHybrid: false,
+          ecdhCurve: "P-256:X25519:ffdhe2048",
+          groups: [P256, X25519, ffdhe2048],
+          keyShares: [P256],
+        },
+        {
+          library: "OpenSSL",
+          needsHybrid: true,
+          ecdhCurve: "X25519MLKEM768:*X25519:P-256",
+          groups: [X25519MLKEM768, X25519, P256],
+          keyShares: [X25519],
+        },
+        {
+          library: "OpenSSL",
+          needsHybrid: true,
+          ecdhCurve: "*X25519:*P-256",
+          groups: [X25519, P256],
+          keyShares: [X25519, P256],
+        },
+        {
+          library: "BoringSSL",
+          needsHybrid: false,
+          ecdhCurve: "P-256:X25519:P-384",
+          groups: [P256, X25519, P384],
+          keyShares: [P256],
+        },
+        {
+          library: "BoringSSL",
+          needsHybrid: true,
+          ecdhCurve: "X25519:P-256:X25519MLKEM768",
+          groups: [X25519, P256, X25519MLKEM768],
+          keyShares: [X25519, X25519MLKEM768],
+        },
+        {
+          library: "BoringSSL",
+          needsHybrid: true,
+          ecdhCurve: "X25519MLKEM768:P-256:X25519",
+          groups: [X25519MLKEM768, P256, X25519],
+          keyShares: [X25519MLKEM768, P256],
+        },
+      ].filter(
+        ({ library, needsHybrid }) =>
+          library === tlsLibrary &&
+          (!needsHybrid || hybridSupport.supported !== false),
+      ),
+    )(
+      "should record the groups and key shares of a ClientHello ($library, ecdhCurve $ecdhCurve)",
+      async ({ ecdhCurve, groups, keyShares }) => {
+        const s = await startServer("X25519");
+        expect(await tlsHandshake(s, { ecdhCurve })).toBeUndefined();
+        expect(s.clientHellos).toEqual([{ groups, keyShares }]);
       },
-      {
-        library: "OpenSSL",
-        needsHybrid: true,
-        ecdhCurve: "X25519MLKEM768:*X25519:P-256",
-        groups: [X25519MLKEM768, X25519, P256],
-        keyShares: [X25519],
-      },
-      {
-        library: "OpenSSL",
-        needsHybrid: true,
-        ecdhCurve: "*X25519:*P-256",
-        groups: [X25519, P256],
-        keyShares: [X25519, P256],
-      },
-      {
-        library: "BoringSSL",
-        needsHybrid: false,
-        ecdhCurve: "P-256:X25519",
-        groups: [P256, X25519],
-        keyShares: [P256],
-      },
-      {
-        library: "BoringSSL",
-        needsHybrid: true,
-        ecdhCurve: "X25519:P-256:X25519MLKEM768",
-        groups: [X25519, P256, X25519MLKEM768],
-        keyShares: [X25519, X25519MLKEM768],
-      },
-      {
-        library: "BoringSSL",
-        needsHybrid: true,
-        ecdhCurve: "X25519MLKEM768:P-256:X25519",
-        groups: [X25519MLKEM768, P256, X25519],
-        keyShares: [X25519MLKEM768, P256],
-      },
-    ].filter(
-      ({ library, needsHybrid }) =>
-        library === tlsLibrary &&
-        (!needsHybrid || hybridSupport.supported !== false),
-    ),
-  )(
-    "should record the groups and key shares of a ClientHello ($library, ecdhCurve $ecdhCurve)",
-    async ({ ecdhCurve, groups, keyShares }) => {
-      const s = await startServer("X25519");
-      expect(await tlsHandshake(s, { ecdhCurve })).toBeUndefined();
-      expect(s.clientHellos).toEqual([{ groups, keyShares }]);
-    },
-  );
+    );
+  });
 
   // The tests of X25519MLKEM768 below need a test server with that group,
   // which a runtime without it cannot make. So the table is checked against
@@ -571,34 +611,139 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     );
   });
 
-  describe.runIf(runHybridTests)("X25519MLKEM768", () => {
-    // The ways to give the client the TLS settings: the tls option (basic and
-    // mutual TLS), and a custom HTTPS agent with no ecdhCurve option. The
-    // server does not ask for the client certificate of mutual TLS.
-    const clients = [
-      { connection: "tls option", create: createTlsClient },
-      {
-        connection: "mutual tls option",
-        create: (s: TestServer): ClickHouseClient => {
-          client = createClient({
-            url: urlOf(s),
-            tls: { ca_cert: cert, cert, key },
-          });
-          return client;
-        },
+  // The ways to give the client the TLS settings: the tls option (basic and
+  // mutual TLS), and a custom HTTPS agent with no ecdhCurve option. The
+  // server does not ask for the client certificate of mutual TLS.
+  const clients = [
+    { connection: "tls option", create: createTlsClient },
+    {
+      connection: "mutual tls option",
+      create: (s: TestServer): ClickHouseClient => {
+        client = createClient({
+          url: urlOf(s),
+          tls: { ca_cert: cert, cert, key },
+        });
+        return client;
       },
-      {
-        connection: "custom http_agent",
-        create: (s: TestServer): ClickHouseClient => {
-          client = createClient({
-            url: urlOf(s),
-            http_agent: new Https.Agent({ ca: cert, keepAlive: true }),
-          });
-          return client;
-        },
+    },
+    {
+      connection: "custom http_agent",
+      create: (s: TestServer): ClickHouseClient => {
+        client = createClient({
+          url: urlOf(s),
+          http_agent: new Https.Agent({ ca: cert, keepAlive: true }),
+        });
+        return client;
       },
-    ];
+    },
+  ];
+  // With no tls option, the client does not trust the test certificate. So
+  // its requests fail, after the key exchange.
+  const clientsAndUrlOnly = [
+    ...clients,
+    {
+      connection: "https:// URL and no tls option",
+      create: (s: TestServer): ClickHouseClient => {
+        client = createClient({ url: urlOf(s) });
+        return client;
+      },
+    },
+  ];
 
+  // The client must offer the default groups of the runtime, not a fixed
+  // list, so that it gets the groups that later OpenSSL releases add.
+  it.each(clients)(
+    "should offer the same groups and key shares as tls.connect() with the default options ($connection)",
+    async ({ create }) => {
+      const s = await startServer("X25519");
+      await runtimeDefaultHandshake(s);
+      expect(await create(s).ping()).toEqual({ success: true });
+      expect(s.clientHellos).toHaveLength(2);
+      const [runtimeDefault, fromClient] = s.clientHellos;
+      expect(runtimeDefault).not.toBeInstanceOf(Error);
+      expect(fromClient).toEqual(runtimeDefault);
+    },
+  );
+
+  it("should offer the same groups and key shares as tls.connect() with an https:// URL and no tls option", async () => {
+    const s = await startServer("X25519");
+    await runtimeDefaultHandshake(s);
+    client = createClient({ url: urlOf(s) });
+    expect(await client.ping()).toEqual({
+      success: false,
+      error: expect.objectContaining({
+        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+      }),
+    });
+    expect(s.clientHellos).toHaveLength(2);
+    const [runtimeDefault, fromClient] = s.clientHellos;
+    expect(runtimeDefault).not.toBeInstanceOf(Error);
+    expect(fromClient).toEqual(runtimeDefault);
+  });
+
+  // A client with a fixed copy of today's default groups offers the same
+  // groups as the runtime until the default changes. So this test changes
+  // the default (tls.DEFAULT_ECDH_CURVE) in the test process and in the
+  // reference process. By the key share rules of the recorder tests, the
+  // reference then sends a key share for the first group only.
+  describe.runIf(clientHonorsEcdhCurve)("with a changed default", () => {
+    const changedDefault = "P-384:P-256:X25519";
+    it.each(clients)(
+      "should offer the same groups and key shares as tls.connect() ($connection)",
+      async ({ create }) => {
+        const s = await startServer("X25519");
+        await runtimeDefaultHandshake(s, changedDefault);
+        Tls.DEFAULT_ECDH_CURVE = changedDefault;
+        expect(await create(s).ping()).toEqual({ success: true });
+        expect(s.clientHellos).toEqual([
+          { groups: [P384, P256, X25519], keyShares: [P384] },
+          { groups: [P384, P256, X25519], keyShares: [P384] },
+        ]);
+      },
+    );
+  });
+
+  // A client that tries again when the server closes the connection during
+  // the handshake can make a second connection with other groups.
+  it.each(clientsAndUrlOnly)(
+    "should not connect again when the server closes the connection after the ClientHello ($connection)",
+    async ({ create }) => {
+      const s = await startServer("X25519", { closeAfterClientHello: true });
+      expect(await create(s).ping()).toEqual({
+        success: false,
+        error: expect.any(Error),
+      });
+      expect(s.clientHellos).toHaveLength(1);
+      expect(s.clientHellos[0]).not.toBeInstanceOf(Error);
+    },
+  );
+
+  // A group that the test server can use alone and that the runtime does
+  // not offer by default, from the reference ClientHello: a TLS
+  // configuration of the system can add groups to the defaults.
+  async function groupNotOfferedByDefault(): Promise<{
+    name: string;
+    code: number;
+  }> {
+    const s = await startServer("X25519");
+    await runtimeDefaultHandshake(s);
+    const reference = onlyClientHello(s);
+    server = undefined;
+    await stopServer(s);
+    const group = refusalGroups.find(
+      ({ code }) => !reference.groups.includes(code),
+    );
+    if (group === undefined) {
+      throw new Error(
+        `The runtime offers each group of [${refusalGroups.map(({ name }) => name).join(", ")}] ` +
+          `by default (default groups: [${hex(reference.groups)}]). ` +
+          `Add a group that the test server can use to refusalGroups.`,
+      );
+    }
+    return group;
+  }
+
+  describe.runIf(runHybridTests)("X25519MLKEM768", () => {
     // One TLS connection with a key share for X25519MLKEM768: a client that
     // offers the hybrid group with no key share for it gets a
     // HelloRetryRequest, and a client that first tries another group makes a
@@ -616,53 +761,21 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       },
     );
 
-    // The client must offer the default groups of the runtime, not a fixed
-    // list, so that it gets the groups that later OpenSSL releases add.
-    it.each(clients)(
-      "should offer the same groups and key shares as tls.connect() with the default options ($connection)",
-      async ({ create }) => {
-        const s = await startServer("X25519MLKEM768");
-        await runtimeDefaultHandshake(s);
-        expect(await create(s).ping()).toEqual({ success: true });
-        expect(s.clientHellos).toHaveLength(2);
-        const [runtimeDefault, fromClient] = s.clientHellos;
-        expect(runtimeDefault).not.toBeInstanceOf(Error);
-        expect(fromClient).toEqual(runtimeDefault);
-      },
-    );
-
-    // The client does not trust the test certificate without the tls option,
-    // so the request fails after the ClientHello.
-    it("should offer the same groups and key shares as tls.connect() with an https:// URL and no tls option", async () => {
-      const s = await startServer("X25519MLKEM768");
-      await runtimeDefaultHandshake(s);
-      client = createClient({ url: urlOf(s) });
-      expect(await client.ping()).toEqual({
-        success: false,
-        error: expect.objectContaining({
-          code: "DEPTH_ZERO_SELF_SIGNED_CERT",
-        }),
-      });
-      expect(s.clientHellos).toHaveLength(2);
-      const [runtimeDefault, fromClient] = s.clientHellos;
-      expect(runtimeDefault).not.toBeInstanceOf(Error);
-      expect(fromClient).toEqual(runtimeDefault);
-    });
-
     // The server accepts no group that the client offers by default. A
     // client that then tries again with another group (for example, only
     // X25519) makes a second TLS connection and can lose the post-quantum
     // key exchange with a server that refuses the hybrid ClientHello.
-    it.each(clients)(
+    it.each(clientsAndUrlOnly)(
       "should not try other groups when the server refuses the default groups ($connection)",
       async ({ create }) => {
-        const s = await startServer(groupNotOffered.name);
+        const group = await groupNotOfferedByDefault();
+        const s = await startServer(group.name);
         const result = await create(s).ping();
-        // Checked first: a runtime that offers this group by default
-        // connects, and then the test fails here, not at the ping result.
+        // Checked first: a client that offers this group connects, and then
+        // the test fails here, not at the ping result.
         expect(s.clientHellos).toEqual([
           expect.objectContaining({
-            groups: expect.not.arrayContaining([groupNotOffered.code]),
+            groups: expect.not.arrayContaining([group.code]),
             keyShares: expect.arrayContaining([X25519MLKEM768]),
           }),
         ]);
@@ -698,23 +811,30 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       ]);
     });
 
-    // The ecdhCurve option of a custom agent replaces the default groups.
-    it("should offer only the groups of the ecdhCurve option of a custom http_agent", async () => {
-      const s = await startServer("X25519MLKEM768");
-      const serverError = nextTlsClientError(s);
-      client = createClient({
-        url: urlOf(s),
-        http_agent: new Https.Agent({ ca: cert, ecdhCurve: "X25519" }),
-      });
-      expect(await client.ping()).toEqual({
-        success: false,
-        error: expect.any(Error),
-      });
-      expect(await serverError).toEqual(noSuitableKeyShare);
-      expect(s.clientHellos).toEqual([
-        { groups: [X25519], keyShares: [X25519] },
-      ]);
-    });
+    // The ecdhCurve option of a custom agent replaces the default groups, and
+    // the client keeps all its groups. By the key share rules of the recorder
+    // tests, a list with no "*" and no hybrid group gets a key share for its
+    // first group only.
+    it.each([
+      { ecdhCurve: "X25519", groups: [X25519] },
+      { ecdhCurve: "X25519:P-256", groups: [X25519, P256] },
+    ])(
+      "should offer only the groups of the ecdhCurve option of a custom http_agent ($ecdhCurve)",
+      async ({ ecdhCurve, groups }) => {
+        const s = await startServer("X25519MLKEM768");
+        const serverError = nextTlsClientError(s);
+        client = createClient({
+          url: urlOf(s),
+          http_agent: new Https.Agent({ ca: cert, ecdhCurve }),
+        });
+        expect(await client.ping()).toEqual({
+          success: false,
+          error: expect.any(Error),
+        });
+        expect(await serverError).toEqual(noSuitableKeyShare);
+        expect(s.clientHellos).toEqual([{ groups, keyShares: [X25519] }]);
+      },
+    );
   });
 
   // A client that offers only the hybrid group first, and then a classical
