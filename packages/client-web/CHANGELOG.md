@@ -1,3 +1,12 @@
+# 1.26.1
+
+## Bug fixes
+
+- A `Buffer`, `Uint8Array`, other typed array, `Set` or `URL` in `query_params` is now sent as its value. Before, the client sent the object's own properties as a map literal, so a `String` parameter stored `{'0':97,'1':98}` for `Buffer.from('ab')` and `{}` for a `Set` or a `URL`, with no error. Now a `Buffer` or `Uint8Array` is sent as the UTF-8 text of its bytes (one that is not valid UTF-8 is rejected with `Unsupported value in query parameters`), a `URL` as its `href`, and a `Set` or another typed array as an array literal, like an array. ([#1347], [#1382])
+
+[#1347]: https://github.com/ClickHouse/clickhouse-js/issues/1347
+[#1382]: https://github.com/ClickHouse/clickhouse-js/pull/1382
+
 # 1.26.0
 
 ## Migration Notes
