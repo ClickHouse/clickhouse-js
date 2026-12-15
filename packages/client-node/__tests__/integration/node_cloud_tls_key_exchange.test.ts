@@ -425,6 +425,29 @@ function isHybrid(group: string): boolean {
   return HybridGroups.includes(group);
 }
 
+// The TLS settings of the process that change the connections of every
+// client.
+function processTlsSettings(): Record<string, unknown> {
+  return {
+    DEFAULT_ECDH_CURVE: Tls.DEFAULT_ECDH_CURVE,
+    DEFAULT_MIN_VERSION: Tls.DEFAULT_MIN_VERSION,
+    DEFAULT_MAX_VERSION: Tls.DEFAULT_MAX_VERSION,
+    DEFAULT_CIPHERS: Tls.DEFAULT_CIPHERS,
+  };
+}
+
+// The names of the settings whose values differ (compared with Object.is: a
+// setting that is an array or a Buffer must be the same object).
+function changedSettings(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): string[] {
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]);
+  return [...names]
+    .filter((name) => !Object.is(before[name], after[name]))
+    .map((name) => (/^\w+$/.test(name) ? name : "(another setting)"));
+}
+
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
   it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
     const row = expectedHybridSupport();
@@ -465,8 +488,13 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     let password: string;
     // "yes" or "no:<reason>", from the table.
     let support: string;
-    // The hybrid groups that tls.connect() offers with the default settings.
+    // What tls.connect() offers with the default settings, and its hybrid
+    // groups, read before the first connection of a client.
+    let defaultOffer: ClientHello;
     let defaultHybridGroups: string[];
+    // The TLS settings of the process before the first connection of a
+    // client.
+    let initialProcessSettings: Record<string, unknown>;
     let clients: ClickHouseClient[] = [];
     let agent: Https.Agent | undefined;
 
@@ -505,9 +533,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // stops.
     beforeAll(async () => {
       support = expectedHybridSupport().support;
-      const offer = await readClientHello({});
+      initialProcessSettings = processTlsSettings();
+      defaultOffer = await readClientHello({});
       defaultHybridGroups = HybridGroups.filter((group) =>
-        offer.groups.includes(group),
+        defaultOffer.groups.includes(group),
       );
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
@@ -571,6 +600,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // With a restricted agent, the ping must use a socket of
     // this agent. The agent offers only one group, so a completed handshake
     // on its socket used this group: it is logged for group=unknown.
+    // After the ping, the agent of the request and the process must have the
+    // TLS settings that they had before it, and tls.connect() must offer what
+    // it offered before the first connection: a client that changes a TLS
+    // setting after a handshake makes its later connections use it.
     async function pingAndReadHandshake(
       c: ClickHouseClient,
       what: string,
@@ -581,6 +614,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         handshake?: Handshake;
       }> = [];
       const responseSockets: Net.Socket[] = [];
+      const agentSettings: Array<{
+        agent: { options: Record<string, unknown> };
+        before: Record<string, unknown>;
+      }> = [];
       const isRestrictedSocket = (socket: Net.Socket) =>
         restricted !== undefined &&
         Object.values(restricted.agent.sockets).some(
@@ -606,6 +643,20 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         // SAFETY: the http.client.request.start channel gives { request }
         // with the ClientRequest that starts.
         const { request } = message as { request: Http.ClientRequest };
+        // SAFETY: a ClientRequest keeps the agent that it uses in its agent
+        // field, which its declared type does not have. The value and its
+        // options are checked before use.
+        const requestAgent = (request as { agent?: { options?: unknown } })
+          .agent;
+        if (
+          typeof requestAgent?.options === "object" &&
+          requestAgent.options !== null
+        ) {
+          // SAFETY: the options of an agent are an object (checked above),
+          // read only by their own keys.
+          const agent = requestAgent as { options: Record<string, unknown> };
+          agentSettings.push({ agent, before: { ...agent.options } });
+        }
         request.once("response", () => {
           const socket = request.socket;
           if (socket === null) {
@@ -631,6 +682,17 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           onRequestStart,
         );
       }
+      const changedAgentSettings = [
+        ...new Set(
+          agentSettings.flatMap(({ agent, before }) =>
+            changedSettings(before, { ...agent.options }),
+          ),
+        ),
+      ];
+      const changedProcessSettings = changedSettings(
+        initialProcessSettings,
+        processTlsSettings(),
+      );
       for (const { socket, handshake } of connections) {
         if (handshake !== undefined) {
           logLine(
@@ -646,6 +708,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       if (!result.success) {
         throw new Error(`${what} failed: ${describeError(result.error)}`);
       }
+      // After the channels are closed: this connection is not counted.
+      const offerAfter = await readClientHello({});
       const [connection, ...others] = connections;
       if (
         connection?.handshake === undefined ||
@@ -663,6 +727,32 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         !restrictedSockets.has(connection.socket)
       ) {
         throw new Error(`${what}: the ping did not use the test's agent`);
+      }
+      if (agentSettings.length !== 1) {
+        throw new Error(
+          `${what}: expected 1 request with the options of its agent, got ${agentSettings.length}`,
+        );
+      }
+      if (changedAgentSettings.length > 0) {
+        throw new Error(
+          `${what}: the TLS settings of the agent changed during the ping ` +
+            `(${changedAgentSettings.join(", ")}): later connections use them`,
+        );
+      }
+      if (changedProcessSettings.length > 0) {
+        throw new Error(
+          `${what}: the TLS settings of the process changed ` +
+            `(${changedProcessSettings.join(", ")}): later connections use them`,
+        );
+      }
+      if (
+        offerAfter.groups.join(":") !== defaultOffer.groups.join(":") ||
+        offerAfter.keyShares.join(":") !== defaultOffer.keyShares.join(":")
+      ) {
+        throw new Error(
+          `${what}: after the ping, tls.connect() offers other groups or key ` +
+            `shares than before the first connection`,
+        );
       }
       return connection.handshake;
     }
@@ -733,6 +823,31 @@ describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
     ).toEqual({
       groups: [HybridGroup, "X25519"],
       keyShares: [HybridGroup, "X25519"],
+    });
+  });
+
+  // Groups that no other test names, and more than two of them: a reader
+  // that keeps only some groups or key shares fails.
+  it("should read every offered group", async () => {
+    expect(
+      await readClientHello({ ecdhCurve: "secp521r1:X448:ffdhe2048" }),
+    ).toEqual({
+      groups: ["secp521r1", "X448", "ffdhe2048"],
+      keyShares: ["secp521r1"],
+    });
+  });
+
+  it.skipIf(
+    compareVersions(parseVersion(process.versions.openssl) ?? [0], [3, 5, 0]) <
+      0,
+  )("should read three key shares", async () => {
+    expect(
+      await readClientHello({
+        ecdhCurve: `*SecP384r1MLKEM1024:*X448:*secp521r1:ffdhe3072`,
+      }),
+    ).toEqual({
+      groups: ["SecP384r1MLKEM1024", "X448", "secp521r1", "ffdhe3072"],
+      keyShares: ["SecP384r1MLKEM1024", "X448", "secp521r1"],
     });
   });
 

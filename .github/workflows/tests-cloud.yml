@@ -164,9 +164,10 @@ jobs:
           lines=""
           if [ -f "$log" ]; then
             # Each record in the expected form, field by field. Not anchored:
-            # Vitest colors its output. Every "PQ-TLS protocol=" must start
-            # such a record.
-            markers=$(grep -a -o 'PQ-TLS protocol=' "$log" | wc -l)
+            # Vitest colors its output. Every "PQ-TLS " marker must start
+            # such a record: a record with its fields in another order is
+            # counted, but not read, and fails the step.
+            markers=$(grep -a -o 'PQ-TLS ' "$log" | wc -l)
             lines=$(grep -a -o -E 'PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+([-+][^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1' "$log" || true)
           fi
           hybrid='X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024'
