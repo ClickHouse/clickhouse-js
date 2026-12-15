@@ -20,6 +20,7 @@ const key = fs.readFileSync(`${certsPath}/localhost.key`);
 
 // TLS group code points (IANA "TLS Supported Groups" registry).
 const X25519 = 0x001d;
+const P256 = 0x0017;
 const P521 = 0x0019;
 const SecP256r1MLKEM768 = 0x11eb;
 const X25519MLKEM768 = 0x11ec;
@@ -465,6 +466,79 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   ])("should place %j in the table of hybrid support as %s", (v, supported) => {
     expect(hybridSupportOfRuntime(v).supported).toBe(supported);
   });
+
+  // The tests below compare the ClientHellos that the proxy records. This
+  // test checks the recorder: it sends group lists whose key shares follow
+  // from the documented rules of the TLS library, so that the expected values
+  // do not come from the parser.
+  // - OpenSSL (Node.js) sends a key share for each group with the prefix "*".
+  //   With no "*" in the list, it sends a key share for the first group
+  //   (SSL_CTX_set1_groups_list(3)). OpenSSL 3.5 added the "*" prefix and
+  //   X25519MLKEM768, so these rows run only where the table says "yes".
+  // - BoringSSL (Bun) has no "*" prefix. It sends a key share for the first
+  //   group, and for the first group of the other kind (post-quantum or
+  //   classical) in the list (ssl/extensions.cc).
+  // A recorder that returns the offered groups as the key shares, only the
+  // first group or the first key share, or the key shares in another order,
+  // fails here.
+  const tlsLibrary = isBun ? "BoringSSL" : "OpenSSL";
+  it.each(
+    [
+      {
+        library: "OpenSSL",
+        needsHybrid: false,
+        ecdhCurve: "P-256:X25519",
+        groups: [P256, X25519],
+        keyShares: [P256],
+      },
+      {
+        library: "OpenSSL",
+        needsHybrid: true,
+        ecdhCurve: "X25519MLKEM768:*X25519:P-256",
+        groups: [X25519MLKEM768, X25519, P256],
+        keyShares: [X25519],
+      },
+      {
+        library: "OpenSSL",
+        needsHybrid: true,
+        ecdhCurve: "*X25519:*P-256",
+        groups: [X25519, P256],
+        keyShares: [X25519, P256],
+      },
+      {
+        library: "BoringSSL",
+        needsHybrid: false,
+        ecdhCurve: "P-256:X25519",
+        groups: [P256, X25519],
+        keyShares: [P256],
+      },
+      {
+        library: "BoringSSL",
+        needsHybrid: true,
+        ecdhCurve: "X25519:P-256:X25519MLKEM768",
+        groups: [X25519, P256, X25519MLKEM768],
+        keyShares: [X25519, X25519MLKEM768],
+      },
+      {
+        library: "BoringSSL",
+        needsHybrid: true,
+        ecdhCurve: "X25519MLKEM768:P-256:X25519",
+        groups: [X25519MLKEM768, P256, X25519],
+        keyShares: [X25519MLKEM768, P256],
+      },
+    ].filter(
+      ({ library, needsHybrid }) =>
+        library === tlsLibrary &&
+        (!needsHybrid || hybridSupport.supported !== false),
+    ),
+  )(
+    "should record the groups and key shares of a ClientHello ($library, ecdhCurve $ecdhCurve)",
+    async ({ ecdhCurve, groups, keyShares }) => {
+      const s = await startServer("X25519");
+      expect(await tlsHandshake(s, { ecdhCurve })).toBeUndefined();
+      expect(s.clientHellos).toEqual([{ groups, keyShares }]);
+    },
+  );
 
   // The tests of X25519MLKEM768 below need a test server with that group,
   // which a runtime without it cannot make. So the table is checked against
