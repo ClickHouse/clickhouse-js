@@ -1,9 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
+import ChildProcess from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
 import Https from "node:https";
 import Net from "node:net";
 import type { AddressInfo } from "node:net";
+import Path from "node:path";
 import Tls from "node:tls";
 import { createClient, type ClickHouseClient } from "../../src";
 
@@ -60,15 +62,34 @@ function readerOf(bytes: Buffer) {
   };
 }
 
-// Parses the first TLS record of a connection (RFC 8446, sections 4.1.2,
-// 4.2.7 and 4.2.8). The record must hold the complete ClientHello.
-function parseClientHello(record: Buffer): ClientHello {
-  const tlsRecord = readerOf(record);
-  if (tlsRecord.readUInt(1) !== 22) {
-    throw new Error("The first TLS record is not a handshake record");
+// Joins the fragments of the handshake records at the start of a connection
+// (RFC 8446, section 5.1). Returns undefined while the data does not hold the
+// complete first handshake message.
+function firstHandshakeMessage(data: Buffer): Buffer | undefined {
+  const fragments: Buffer[] = [];
+  let offset = 0;
+  while (offset + 5 <= data.length) {
+    if (data[offset] !== 22) {
+      throw new Error("The first TLS record is not a handshake record");
+    }
+    const end = offset + 5 + data.readUInt16BE(offset + 3);
+    if (end > data.length) {
+      return undefined;
+    }
+    fragments.push(data.subarray(offset + 5, end));
+    offset = end;
+    const message = Buffer.concat(fragments);
+    if (message.length >= 4 && message.length >= 4 + message.readUIntBE(1, 3)) {
+      return message;
+    }
   }
-  tlsRecord.read(2); // legacy_record_version
-  const handshake = readerOf(tlsRecord.readVector(2));
+  return undefined;
+}
+
+// Parses a ClientHello handshake message (RFC 8446, sections 4.1.2, 4.2.7
+// and 4.2.8).
+function parseClientHello(message: Buffer): ClientHello {
+  const handshake = readerOf(message);
   if (handshake.readUInt(1) !== 1) {
     throw new Error("The first handshake message is not a ClientHello");
   }
@@ -105,7 +126,7 @@ interface TestServer {
   proxy: Net.Server;
   sockets: Set<Net.Socket>;
   // One entry for each connection to the proxy: the parsed ClientHello, or
-  // the error of the parser.
+  // an error when the connection does not start with a complete ClientHello.
   clientHellos: Array<ClientHello | Error>;
 }
 
@@ -181,23 +202,24 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
           socket.once("close", () => s.sockets.delete(socket));
           socket.on("error", () => other.destroy());
         }
-        let firstRecord = Buffer.alloc(0);
-        const readFirstRecord = (chunk: Buffer) => {
-          firstRecord = Buffer.concat([firstRecord, chunk]);
-          if (
-            firstRecord.length < 5 ||
-            firstRecord.length < 5 + firstRecord.readUInt16BE(3)
-          ) {
-            return;
-          }
-          downstream.off("data", readFirstRecord);
+        const entry =
+          s.clientHellos.push(new Error("No complete ClientHello")) - 1;
+        let received = Buffer.alloc(0);
+        const readClientHello = (chunk: Buffer) => {
+          received = Buffer.concat([received, chunk]);
           try {
-            s.clientHellos.push(parseClientHello(firstRecord));
+            const message = firstHandshakeMessage(received);
+            if (message === undefined) {
+              return;
+            }
+            s.clientHellos[entry] = parseClientHello(message);
           } catch (err) {
-            s.clientHellos.push(err as Error);
+            s.clientHellos[entry] =
+              err instanceof Error ? err : new Error(String(err));
           }
+          downstream.off("data", readClientHello);
         };
-        downstream.on("data", readFirstRecord);
+        downstream.on("data", readClientHello);
         downstream.pipe(upstream);
         upstream.pipe(downstream);
       }),
@@ -244,6 +266,43 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     });
   }
 
+  // Makes the reference ClientHello: a TLS connection with the default
+  // options, from a new Node.js process that does not load the client. So a
+  // client that changes the TLS defaults of its process (for example,
+  // tls.DEFAULT_ECDH_CURVE) cannot change the reference too.
+  async function runtimeDefaultHandshake(s: TestServer): Promise<void> {
+    const script = [
+      'const tls = require("node:tls");',
+      'const fs = require("node:fs");',
+      "const [port, caPath] = process.argv.slice(1);",
+      "const socket = tls.connect(",
+      '  { host: "127.0.0.1", port: Number(port), ca: fs.readFileSync(caPath) },',
+      "  () => socket.end(),",
+      ");",
+      'socket.on("error", (err) => {',
+      "  console.error(err);",
+      "  process.exitCode = 1;",
+      "});",
+      "socket.setTimeout(5000, () =>",
+      '  socket.destroy(new Error("TLS handshake timed out")),',
+      ");",
+    ].join("\n");
+    const child = ChildProcess.spawn(
+      process.execPath,
+      [
+        "-e",
+        script,
+        String(portOf(s.proxy)),
+        Path.resolve(certsPath, "localhost.crt"),
+      ],
+      { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 },
+    );
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const [code] = await once(child, "close");
+    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+  }
+
   // Resolves with undefined when the server reports no TLS error in time.
   function nextTlsClientError(s: TestServer): Promise<Error | undefined> {
     return new Promise((resolve) => {
@@ -256,10 +315,21 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   }
 
   describe.skipIf(!isMLKEMSupported())("X25519MLKEM768", () => {
-    // The two ways to give the client the TLS settings: the tls option, and
-    // a custom HTTPS agent with no ecdhCurve option.
+    // The ways to give the client the TLS settings: the tls option (basic and
+    // mutual TLS), and a custom HTTPS agent with no ecdhCurve option. The
+    // server does not ask for the client certificate of mutual TLS.
     const clients = [
       { connection: "tls option", create: createTlsClient },
+      {
+        connection: "mutual tls option",
+        create: (s: TestServer): ClickHouseClient => {
+          client = createClient({
+            url: urlOf(s),
+            tls: { ca_cert: cert, cert, key },
+          });
+          return client;
+        },
+      },
       {
         connection: "custom http_agent",
         create: (s: TestServer): ClickHouseClient => {
@@ -295,12 +365,50 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       "should offer the same groups and key shares as tls.connect() with the default options ($connection)",
       async ({ create }) => {
         const s = await startServer("X25519MLKEM768");
-        expect(await tlsHandshake(s, {})).toBeUndefined();
+        await runtimeDefaultHandshake(s);
         expect(await create(s).ping()).toEqual({ success: true });
         expect(s.clientHellos).toHaveLength(2);
         const [runtimeDefault, fromClient] = s.clientHellos;
         expect(runtimeDefault).not.toBeInstanceOf(Error);
         expect(fromClient).toEqual(runtimeDefault);
+      },
+    );
+
+    // The client does not trust the test certificate without the tls option,
+    // so the request fails after the ClientHello.
+    it("should offer the same groups and key shares as tls.connect() with an https:// URL and no tls option", async () => {
+      const s = await startServer("X25519MLKEM768");
+      await runtimeDefaultHandshake(s);
+      client = createClient({ url: urlOf(s) });
+      expect(await client.ping()).toEqual({
+        success: false,
+        error: expect.objectContaining({
+          code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+        }),
+      });
+      expect(s.clientHellos).toHaveLength(2);
+      const [runtimeDefault, fromClient] = s.clientHellos;
+      expect(runtimeDefault).not.toBeInstanceOf(Error);
+      expect(fromClient).toEqual(runtimeDefault);
+    });
+
+    // The server accepts no group that the client offers by default. A
+    // client that then tries again with another group (for example, only
+    // X25519) makes a second TLS connection and can lose the post-quantum
+    // key exchange with a server that refuses the hybrid ClientHello.
+    it.each(clients)(
+      "should not try other groups when the server refuses the default groups ($connection)",
+      async ({ create }) => {
+        const s = await startServer("SecP384r1MLKEM1024");
+        expect(await create(s).ping()).toEqual({
+          success: false,
+          error: expect.any(Error),
+        });
+        expect(s.clientHellos).toEqual([
+          expect.objectContaining({
+            keyShares: expect.arrayContaining([X25519MLKEM768]),
+          }),
+        ]);
       },
     );
 
@@ -317,6 +425,19 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       );
       expect(s.clientHellos).toEqual([
         { groups: [X25519], keyShares: [X25519] },
+      ]);
+    });
+
+    // Makes sure that the server of the X25519 test below refuses a client
+    // that offers only the hybrid group, so that a client that tries the
+    // hybrid group alone first makes a second connection there.
+    it("should refuse a client that offers only X25519MLKEM768 on a server that accepts only X25519", async () => {
+      const s = await startServer("X25519");
+      expect(
+        await tlsHandshake(s, { ecdhCurve: "X25519MLKEM768" }),
+      ).toBeInstanceOf(Error);
+      expect(s.clientHellos).toEqual([
+        { groups: [X25519MLKEM768], keyShares: [X25519MLKEM768] },
       ]);
     });
 
@@ -342,13 +463,14 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   });
 
   // A client that offers only the hybrid group first, and then a classical
-  // group in a second connection, makes two TLS connections here.
+  // group in a second connection, makes two TLS connections here. A
+  // HelloRetryRequest for X25519 is a valid part of one connection.
   it("should connect to a server that accepts only X25519 in one TLS connection", async () => {
     const s = await startServer("X25519");
     expect(await createTlsClient(s).ping()).toEqual({ success: true });
     expect(s.clientHellos).toEqual([
       expect.objectContaining({
-        keyShares: expect.arrayContaining([X25519]),
+        groups: expect.arrayContaining([X25519]),
       }),
     ]);
   });
