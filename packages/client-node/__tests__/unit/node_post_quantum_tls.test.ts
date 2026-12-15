@@ -523,8 +523,8 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // Each case first makes a connection with another list, so that a recorder
   // that mixes up the connections fails. A recorder that returns the offered
   // groups as the key shares, only the first group or the first key share,
-  // or the key shares in another order, fails too. The cases also have
-  // groups that no other test names.
+  // or the key shares in another order, fails too. The OpenSSL cases also
+  // have a group that no other test names (ffdhe2048).
   describe.runIf(clientHonorsEcdhCurve)("ClientHello recorder", () => {
     const openSsl35 = !isBun && hybridSupport.supported !== false;
     const cases = [
@@ -660,8 +660,8 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       ping: { success: true },
     },
   ];
-  // With no tls option, the client does not trust the test certificate, so
-  // its ping fails at the certificate check, after the ClientHello.
+  // With no tls option, the client does not trust the test certificate. So
+  // when the handshake gets to the certificate check, the ping fails there.
   const clientsAndUrlOnly = [
     ...clients,
     {
@@ -686,19 +686,22 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     async ({ create, ping }) => {
       const s = await startServer("X25519");
       await runtimeDefaultHandshake(s);
-      expect(await create(s).ping()).toEqual(ping);
+      const result = await create(s).ping();
+      // Checked first, so that a failure shows the groups.
       expect(s.clientHellos).toHaveLength(2);
       const [runtimeDefault, fromClient] = s.clientHellos;
       expect(runtimeDefault).not.toBeInstanceOf(Error);
       expect(fromClient).toEqual(runtimeDefault);
+      expect(result).toEqual(ping);
     },
   );
 
   // A client with a fixed copy of today's default groups offers the same
   // groups as the runtime until the default changes. So this test changes
-  // the default (tls.DEFAULT_ECDH_CURVE) in the test process and in the
-  // reference process. By the key share rules of the recorder tests, the
-  // reference then sends a key share for the first group only.
+  // the default (tls.DEFAULT_ECDH_CURVE) in the test process, after it
+  // creates the client, and in the reference process. Node.js reads the
+  // default at each new connection. By the key share rules of the recorder
+  // tests, the reference then sends a key share for the first group only.
   describe.runIf(clientHonorsEcdhCurve)("with a changed default", () => {
     const changedDefault = "P-384:P-256:X25519";
     it.each(clientsAndUrlOnly)(
@@ -706,12 +709,14 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       async ({ create, ping }) => {
         const s = await startServer("X25519");
         await runtimeDefaultHandshake(s, changedDefault);
+        const c = create(s);
         Tls.DEFAULT_ECDH_CURVE = changedDefault;
-        expect(await create(s).ping()).toEqual(ping);
+        const result = await c.ping();
         expect(s.clientHellos).toEqual([
           { groups: [P384, P256, X25519], keyShares: [P384] },
           { groups: [P384, P256, X25519], keyShares: [P384] },
         ]);
+        expect(result).toEqual(ping);
       },
     );
   });
@@ -825,9 +830,9 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     });
 
     // The ecdhCurve option of a custom agent replaces the default groups, and
-    // the client offers all the groups of that option. By the key share rules of the recorder
-    // tests, a list with no "*" and no hybrid group gets a key share for its
-    // first group only.
+    // the client offers all the groups of that option. By the key share rules
+    // of the recorder tests, a list with no "*" and no hybrid group gets a
+    // key share for its first group only.
     it.each([
       { ecdhCurve: "X25519", groups: [X25519] },
       { ecdhCurve: "X25519:P-256", groups: [X25519, P256] },
