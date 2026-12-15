@@ -46,6 +46,18 @@ describe("[Node.js] exec() with values", () => {
       "INSERT INTO t FORMAT JSONEachRow\n",
     ],
     ["INSERT INTO t VALUES;", "INSERT INTO t VALUES"],
+    [
+      "INSERT INTO t /* FORMAT CSV x */ FORMAT CSV;",
+      "INSERT INTO t /* FORMAT CSV x */ FORMAT CSV",
+    ],
+    [
+      "-- FORMAT TSV rows\nINSERT INTO t FORMAT TSV;",
+      "-- FORMAT TSV rows\nINSERT INTO t FORMAT TSV",
+    ],
+    [
+      "INSERT INTO t SELECT * FROM input('s String') WHERE s != 'FORMAT CSV x' FORMAT CSV;",
+      "INSERT INTO t SELECT * FROM input('s String') WHERE s != 'FORMAT CSV x' FORMAT CSV",
+    ],
   ])(
     "removes the semicolons that end the statement: %j",
     async (query, expected) => {
@@ -58,6 +70,7 @@ describe("[Node.js] exec() with values", () => {
     "INSERT INTO t FORMAT TSV\n3\t;",
     "INSERT INTO t FORMAT TSV\n4\tabc ",
     "insert into t format CSV\n1,abc;;",
+    "INSERT INTO t /* FORMAT CSV */ FORMAT TSV\n1\tabc;",
   ])(
     "sends inline data after the format name as written: %j",
     async (query) => {

@@ -756,12 +756,21 @@ function getServerFormat(headers: ResponseHeaders): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-// Matches rows after `FORMAT <name>`, such as `INSERT INTO t FORMAT TSV\n1\tabc;`.
-// The server reads them as data, so a final `;` or space belongs to the last value.
-const INLINE_DATA_AFTER_FORMAT = /\bFORMAT\s+\w+\s[\s;]*[^\s;]/i;
+const FORMAT_CLAUSE = /\bFORMAT\s+\w+/gi;
+const ROWS_AFTER_FORMAT_CLAUSE = /^\s[\s;]*[^\s;]/;
 
+// True for rows after the last `FORMAT <name>`, such as `INSERT INTO t FORMAT TSV\n1\tabc;`.
+// The server reads them as data, so a final `;` or space belongs to the last value.
+// The last match is the statement's own clause: a comment or a string literal
+// that mentions a format comes before it.
 function hasInlineData(query: string): boolean {
-  return INLINE_DATA_AFTER_FORMAT.test(query);
+  let clauseEnd = -1;
+  for (const match of query.matchAll(FORMAT_CLAUSE)) {
+    clauseEnd = match.index + match[0].length;
+  }
+  return (
+    clauseEnd !== -1 && ROWS_AFTER_FORMAT_CLAUSE.test(query.slice(clauseEnd))
+  );
 }
 
 function removeTrailingSemi(query: string) {
