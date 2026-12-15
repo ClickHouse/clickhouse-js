@@ -714,7 +714,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
             return;
           }
           lastReason = signal.aborted
-            ? "no answer before the end of the wake-up time"
+            ? "the ping did not end before the end of the wake-up time"
             : describeError(result.error);
           attempt++;
           console.warn(`Wake-up ping ${attempt} failed: ${lastReason}`);
@@ -875,12 +875,16 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       );
       DiagnosticsChannel.subscribe("http.client.request.start", onRequestStart);
       let result: PingResult;
-      const signal = AbortSignal.timeout(CheckLimitMs);
+      // Whether the time limit of the test ended the ping: read when the
+      // ping ends, before the window after it.
+      let aborted: boolean;
       try {
         // The client is created after the subscriptions: a connection that
         // it makes when it is created is counted too.
         const c = makeClient();
+        const signal = AbortSignal.timeout(CheckLimitMs);
         result = await c.ping({ select: false, abort_signal: signal });
+        aborted = signal.aborted;
         await sleep(LateConnectionWindowMs);
       } finally {
         DiagnosticsChannel.unsubscribe("net.client.socket", onSocket);
@@ -921,8 +925,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       if (!result.success) {
         throw new Error(
           `${what} failed: ${
-            signal.aborted
-              ? `no answer in ${CheckLimitMs / 1000} s`
+            aborted
+              ? `the ping did not end in ${CheckLimitMs / 1000} s`
               : describeError(result.error)
           }`,
         );
@@ -1295,7 +1299,7 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
     list: string[];
     buffer: Buffer | string;
     buffers: Buffer[];
-    keys: Array<{ pem: Buffer }>;
+    keys: Array<{ pem: Buffer; passphrase: string }>;
     minVersion?: string;
     ecdhCurve?: string;
     checkServerIdentity: unknown;
@@ -1317,6 +1321,11 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
       what: "a Buffer in an array with a changed byte",
       change: (s: Settings) => s.buffers[1]?.fill(0, 0, 1),
       changed: ["buffers"],
+    },
+    {
+      what: "a changed field of an object in an array",
+      change: (s: Settings) => s.keys.forEach((k) => (k.passphrase = "other")),
+      changed: ["keys"],
     },
     {
       what: "a Buffer field of an object in an array with a changed byte",
@@ -1347,7 +1356,7 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
         s.list = ["http/1.1"];
         s.buffer = certificate();
         s.buffers = [certificate(), certificate()];
-        s.keys = [{ pem: certificate() }];
+        s.keys = [{ pem: certificate(), passphrase: "secret" }];
       },
       changed: [],
     },
@@ -1357,7 +1366,7 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
       list: ["http/1.1"],
       buffer: certificate(),
       buffers: [certificate(), certificate()],
-      keys: [{ pem: certificate() }],
+      keys: [{ pem: certificate(), passphrase: "secret" }],
       minVersion: "TLSv1.3",
       checkServerIdentity: Tls.checkServerIdentity,
     };
@@ -1385,6 +1394,22 @@ describe("[Node.js] Error text of the TLS key exchange test", () => {
         "EPROTO",
       ),
       text: "EPROTO (sslv3 alert handshake failure) alert 40",
+    },
+    {
+      what: "a TLS alert of OpenSSL 3.5",
+      error: withCode(
+        "C08C2F73D57F0000:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:../deps/openssl/openssl/ssl/record/rec_layer_s3.c:918:SSL alert number 40\n",
+        "EPROTO",
+      ),
+      text: "EPROTO (ssl/tls alert handshake failure) alert 40",
+    },
+    {
+      what: "a TLS alert of OpenSSL 3.5 with a code that has a slash",
+      error: withCode(
+        "C08C2F73D57F0000:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:../deps/openssl/openssl/ssl/record/rec_layer_s3.c:918:SSL alert number 40\n",
+        "ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE",
+      ),
+      text: "ERR_SSL_SSL/TLS_ALERT_HANDSHAKE_FAILURE (ssl/tls alert handshake failure) alert 40",
     },
     {
       what: "an OpenSSL error with an ERR_SSL_ code",
@@ -1416,6 +1441,16 @@ describe("[Node.js] Error text of the TLS key exchange test", () => {
       what: "a message of the client",
       error: new Error("Timeout error."),
       text: "Error Timeout error.",
+    },
+    {
+      what: "a message of the client with more text",
+      error: new Error("Timeout error. abc.example.com"),
+      text: "Error",
+    },
+    {
+      what: "an error name with a host name",
+      error: Object.assign(new Error("x"), { name: "abc.example.com" }),
+      text: "Error",
     },
     {
       what: "a DNS error",

@@ -150,6 +150,8 @@ jobs:
         env:
           NODE_LINE: ${{ matrix.node }}
         run: |
+          # The character classes of grep below do not depend on the locale.
+          export LC_ALL=C
           case "$NODE_LINE" in
             '' | *[!0-9]*)
               echo "::error::matrix.node must be the major version of a Node.js release line (such as 24), not \"$NODE_LINE\": the check of the table row uses it."
@@ -169,11 +171,13 @@ jobs:
           if [ -f "$log" ]; then
             # Each record in the expected form, field by field. Not anchored:
             # Vitest colors its output. Every "PQ-TLS" marker, with any
-            # separator after it (other than the "-" of PQ-TLS-TABLE), must
-            # start such a record: a record with its fields in another order
-            # or with another separator is counted, but not read, and fails
-            # the step.
-            markers=$(grep -a -o -E 'PQ-TLS([^-[:alnum:]]|$)' "$log" | wc -l)
+            # separator after it, must start such a record, except the
+            # PQ-TLS-TABLE markers of the table row: a record with its fields
+            # in another order or with another separator is counted, but not
+            # read, and fails the step.
+            all_markers=$(grep -a -o -E 'PQ-TLS([^[:alnum:]]|$)' "$log" | wc -l)
+            row_markers=$(grep -a -o -E 'PQ-TLS-TABLE([^[:alnum:]]|$)' "$log" | wc -l)
+            markers=$((all_markers - row_markers))
             lines=$(grep -a -o -E "PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+([-+][^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1$end" "$log" | sed 's/[^[:alnum:]]$//' || true)
           fi
           hybrid='X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024'
