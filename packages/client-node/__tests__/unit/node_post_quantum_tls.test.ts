@@ -21,6 +21,7 @@ const key = fs.readFileSync(`${certsPath}/localhost.key`);
 // TLS group code points (IANA "TLS Supported Groups" registry).
 const X25519 = 0x001d;
 const X25519MLKEM768 = 0x11ec;
+const SecP384r1MLKEM1024 = 0x11ed;
 
 // The client does not set the TLS groups: it offers the default groups of the
 // OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
@@ -70,7 +71,9 @@ function firstHandshakeMessage(data: Buffer): Buffer | undefined {
   let offset = 0;
   while (offset + 5 <= data.length) {
     if (data[offset] !== 22) {
-      throw new Error("The first TLS record is not a handshake record");
+      throw new Error(
+        "A TLS record before the ClientHello is not a handshake record",
+      );
     }
     const end = offset + 5 + data.readUInt16BE(offset + 3);
     if (end > data.length) {
@@ -269,7 +272,10 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // Makes the reference ClientHello: a TLS connection with the default
   // options, from a new Node.js process that does not load the client. So a
   // client that changes the TLS defaults of its process (for example,
-  // tls.DEFAULT_ECDH_CURVE) cannot change the reference too.
+  // tls.DEFAULT_ECDH_CURVE) cannot change the reference too. The reference
+  // sends TLS records of at most 512 bytes, so that the proxy must join the
+  // ClientHello from several records. The record size does not change the
+  // groups.
   async function runtimeDefaultHandshake(s: TestServer): Promise<void> {
     const script = [
       'const tls = require("node:tls");',
@@ -279,6 +285,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       '  { host: "127.0.0.1", port: Number(port), ca: fs.readFileSync(caPath) },',
       "  () => socket.end(),",
       ");",
+      "socket.setMaxSendFragment(512);",
       'socket.on("error", (err) => {',
       "  console.error(err);",
       "  process.exitCode = 1;",
@@ -297,10 +304,12 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       ],
       { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 },
     );
+    // The child can also write harmless warnings to stderr: only its exit
+    // code tells whether the handshake failed.
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
     const [code] = await once(child, "close");
-    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect(code, stderr).toBe(0);
   }
 
   // Resolves with undefined when the server reports no TLS error in time.
@@ -400,20 +409,22 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       "should not try other groups when the server refuses the default groups ($connection)",
       async ({ create }) => {
         const s = await startServer("SecP384r1MLKEM1024");
-        expect(await create(s).ping()).toEqual({
-          success: false,
-          error: expect.any(Error),
-        });
+        const result = await create(s).ping();
+        // Checked first: a runtime that offers SecP384r1MLKEM1024 by default
+        // connects, and this test does not apply to it.
         expect(s.clientHellos).toEqual([
           expect.objectContaining({
+            groups: expect.not.arrayContaining([SecP384r1MLKEM1024]),
             keyShares: expect.arrayContaining([X25519MLKEM768]),
           }),
         ]);
+        expect(result).toEqual({ success: false, error: expect.any(Error) });
       },
     );
 
-    // Makes sure that the server of the tests above does not accept a
-    // classical group, so that the tests above cannot pass for another reason.
+    // Makes sure that the X25519MLKEM768 server of the tests above does not
+    // accept a classical group, so that those tests cannot pass for another
+    // reason.
     it("should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768", async () => {
       const s = await startServer("X25519MLKEM768");
       const serverError = nextTlsClientError(s);
