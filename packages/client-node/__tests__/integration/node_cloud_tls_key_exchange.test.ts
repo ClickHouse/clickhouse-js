@@ -54,49 +54,77 @@ const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
 
 // The official Node.js builds that offer X25519MLKEM768 by default (the
 // "Post-quantum TLS" column of packages/client-node/README.md): for each
-// release line, the first release with OpenSSL 3.5 or later. The releases
-// before it have OpenSSL 3.0, with no hybrid group. A release line that is
-// not in the table fails the test: add it.
+// release line (major version), the first release of the line with OpenSSL
+// 3.5 or later. The releases before it have OpenSSL 3.0, with no hybrid
+// group. A release line that is not in the table has hybrid support when it
+// is later than the latest line of the table, and has none when it is
+// earlier. A backport to an older line adds the line.
 const HybridSince = new Map<number, string>([
   [22, "22.20.0"],
   [24, "24.5.0"],
   [26, "26.0.0"],
 ]);
 
-function isVersionAtLeast(version: string, minimum: string): boolean {
-  const parts = version.split(".").map((part) => parseInt(part, 10) || 0);
-  const minimumParts = minimum.split(".").map((part) => parseInt(part, 10));
-  for (let i = 0; i < minimumParts.length; i++) {
-    const part = parts[i] ?? 0;
-    const minimumPart = minimumParts[i] ?? 0;
-    if (part !== minimumPart) {
-      return part > minimumPart;
+// Gives the major, minor and patch numbers of a version text such as
+// "22.20.0" or "3.5.4+quic", or undefined when the text has another form.
+function parseVersion(text: string | undefined): number[] | undefined {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:$|[-+])/.exec(text ?? "");
+  return match === null ? undefined : match.slice(1).map(Number);
+}
+
+function compareVersions(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) {
+      return diff;
     }
   }
-  return true;
+  return 0;
+}
+
+// The error for a runtime that the table cannot place. Such a runtime never
+// gets "no": a "no" runtime passes also when its hybrid groups are off.
+function cannotPlace(what: string): Error {
+  return new Error(
+    `The table of the Node.js releases with ${HybridGroup} cannot place ` +
+      `${what}: update the table of this test`,
+  );
 }
 
 // Gives "yes", or "no:<reason>": the hybrid support that the table gives to
 // this runtime. A Node.js build that links the OpenSSL of the system (not an
 // official build) offers the groups of that OpenSSL.
 function expectedHybridSupport(): string {
-  const node = process.versions.node;
-  const openssl = process.versions.openssl ?? "unknown";
+  const versions = process.versions as Record<string, string | undefined>;
+  for (const runtime of ["bun", "deno"]) {
+    if (versions[runtime] !== undefined) {
+      throw cannotPlace(`the runtime ${runtime}`);
+    }
+  }
+  const node = versions.node;
+  const nodeVersion = parseVersion(node);
+  if (nodeVersion === undefined) {
+    throw cannotPlace(`the Node.js version "${node}"`);
+  }
   if (process.config.variables.node_shared_openssl) {
-    return isVersionAtLeast(openssl, "3.5")
+    const openssl = versions.openssl;
+    const opensslVersion = parseVersion(openssl);
+    if (opensslVersion === undefined) {
+      throw cannotPlace(`the version "${openssl}" of the system OpenSSL`);
+    }
+    return compareVersions(opensslVersion, [3, 5, 0]) >= 0
       ? "yes"
       : `no:system-OpenSSL-${openssl}-before-3.5`;
   }
-  const since = HybridSince.get(parseInt(node, 10));
-  if (since === undefined) {
-    throw new Error(
-      `Node.js ${node} is not in the table of the Node.js releases with ` +
-        `${HybridGroup}: add its release line to the table`,
-    );
+  const line = nodeVersion[0];
+  const since = HybridSince.get(line);
+  if (since !== undefined) {
+    return compareVersions(nodeVersion, parseVersion(since)!) >= 0
+      ? "yes"
+      : `no:Node.js-${node}-before-${since}`;
   }
-  return isVersionAtLeast(node, since)
-    ? "yes"
-    : `no:Node.js-${node}-before-${since}`;
+  const latestLine = Math.max(...HybridSince.keys());
+  return line > latestLine ? "yes" : `no:Node.js-${node}-line-not-in-the-table`;
 }
 
 // The names that getEphemeralKeyInfo() gives to the TLS group code points.
@@ -622,17 +650,17 @@ describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
   });
 
   // OpenSSL before 3.5 sends one key share, and has no hybrid group.
-  it.skipIf(!isVersionAtLeast(process.versions.openssl ?? "0", "3.5"))(
-    "should read two key shares",
-    async () => {
-      expect(
-        await readClientHello({ ecdhCurve: `*${HybridGroup}:*X25519` }),
-      ).toEqual({
-        groups: [HybridGroup, "X25519"],
-        keyShares: [HybridGroup, "X25519"],
-      });
-    },
-  );
+  it.skipIf(
+    compareVersions(parseVersion(process.versions.openssl) ?? [0], [3, 5, 0]) <
+      0,
+  )("should read two key shares", async () => {
+    expect(
+      await readClientHello({ ecdhCurve: `*${HybridGroup}:*X25519` }),
+    ).toEqual({
+      groups: [HybridGroup, "X25519"],
+      keyShares: [HybridGroup, "X25519"],
+    });
+  });
 
   it("should read a ClientHello that is split over two records", async () => {
     const data = await captureClientHello({});

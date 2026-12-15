@@ -124,19 +124,20 @@ jobs:
           VITEST_COVERAGE: "false"
         run: |
           set -o pipefail
-          npm --prefix packages/client-node run test:integration:cloud -- node_cloud_tls_key_exchange.test.ts 2>&1 | tee "$RUNNER_TEMP/tls-key-exchange.log"
+          npm --prefix packages/client-node run test:integration:cloud -- node_cloud_tls_key_exchange.test.ts --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/tls-key-exchange.json" 2>&1 | tee "$RUNNER_TEMP/tls-key-exchange.log"
 
       - name: Check the TLS key exchange test
         # The TLS key exchange test logs one TLS 1.3 handshake with a hybrid
         # group. Where Node.js gives no name for the hybrid group (Node.js 22,
         # 24 before 24.19.0, 26 before 26.5.0), it logs group=unknown, and one
         # more handshake of a connection that offers only the hybrid group. This
-        # step fails when the test did not run (it was renamed, skipped or
-        # filtered out), logged another count (a handshake was tried again), a
-        # handshake that is not TLS 1.3 or not hybrid, or hybrid_support=no
-        # (the test gives no hybrid support to the Node.js release of the
-        # job). A classical Cloud endpoint fails the job until the hybrid
-        # rollout reaches it.
+        # step fails when the test logged another count (a handshake was tried
+        # again), a handshake that is not TLS 1.3 or not hybrid, or
+        # hybrid_support=no (the test gives no hybrid support to the Node.js
+        # release of the job). It also fails when the Cloud test and the table
+        # test did not both pass in the results of the test run (a test was
+        # renamed, skipped or filtered out). A classical Cloud endpoint fails
+        # the job until the hybrid rollout reaches it.
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           log="$RUNNER_TEMP/tls-key-exchange.log"
@@ -154,6 +155,19 @@ jobs:
           good=$(printf '%s' "$lines" | grep -c -E "^PQ-TLS protocol=https tls=TLSv1\.3 group=($hybrid|unknown) hybrid_support=yes stack=" || true)
           named=$(printf '%s' "$lines" | grep -c -E "^PQ-TLS protocol=https tls=[^ ]+ group=($hybrid) " || true)
           if [ "$markers" -eq "$count" ] && [ "$count" -ge 1 ] && [ "$count" -le 2 ] && [ "$good" -eq "$count" ] && [ "$named" -ge 1 ]; then
+            # The records are good. Both tests must also have passed in the
+            # results of the test run: a test that skips after it logged its
+            # records does not fail the run.
+            results="$RUNNER_TEMP/tls-key-exchange.json"
+            for title in \
+              'should complete a hybrid TLS 1.3 handshake with the default TLS settings' \
+              'should offer X25519MLKEM768 by default only where the table says so'; do
+              passed=$(jq --arg title "$title" '[.testResults[].assertionResults[] | select(.title == $title)] | if length == 1 and .[0].status == "passed" then 1 else 0 end' "$results" 2>/dev/null || echo 0)
+              if [ "$passed" != 1 ]; then
+                echo "::error::The results of the TLS key exchange test run have no passed result of the test \"$title\" (it failed, was skipped, renamed or filtered out, or the run wrote no results)."
+                exit 1
+              fi
+            done
             exit 0
           fi
           support=$(printf '%s' "$lines" | grep -o 'hybrid_support=no[^ ]*' | head -n 1 || true)
@@ -163,6 +177,8 @@ jobs:
             echo "::error::The Node.js build of this job links a system OpenSSL before 3.5 ($support): the Cloud job needs OpenSSL 3.5 or later."
           elif [ -n "$support" ]; then
             echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
+          elif [ -f "$log" ] && grep -a -q 'cannot place' "$log"; then
+            echo "::error::The table of the test cannot place the Node.js runtime of this job: update the table of the test."
           else
             echo "::error::The TLS key exchange test logged $markers PQ-TLS records, $count of them in the expected form ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group). Expected 1 or 2 records, all in the expected form, TLS 1.3 with a hybrid or unknown group, at least 1 with a hybrid group."
           fi
