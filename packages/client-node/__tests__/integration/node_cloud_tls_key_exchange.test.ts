@@ -327,8 +327,10 @@ const WakeUpPingLimitMs = 20_000;
 const CheckLimitMs = 2 * CheckTimeoutMs;
 // With group=unknown, the test makes two checked pings, and each waits
 // LateConnectionWindowMs more and then reads one local ClientHello (at most
-// 5 s). In the worst case, the test thus ends about 3 min 10 s + 2 min 20 s
-// + 91 s (about 7 minutes) into the job, before the job stops. The
+// 5 s). Before the wake-up, the test reads the TLS settings of a new Node.js
+// process (at most 10 s). In the worst case, the test thus ends about
+// 3 min 10 s + 10 s + 2 min 20 s + 91 s (about 7 minutes) into the job,
+// before the job stops. The
 // server-free tests of this file take about one second together. A local
 // handshake or ClientHello that does not come fails its test after 5 s.
 
@@ -446,14 +448,27 @@ function isHybrid(group: string): boolean {
   return HybridGroups.includes(group);
 }
 
+// The source text of a function. A patch of a function (a wrapper, a
+// Proxy) has another source text.
+function sourceOf(f: unknown): string {
+  return Function.prototype.toString.call(f);
+}
+
 // The TLS settings of the process that change the connections of every
-// client.
+// client: the tls.DEFAULT_* values, and the source text of the functions
+// that make the TLS connections of a client. The script of
+// newProcessTlsSettings() reads the same names.
 function processTlsSettings(): Record<string, unknown> {
   return {
     DEFAULT_ECDH_CURVE: Tls.DEFAULT_ECDH_CURVE,
     DEFAULT_MIN_VERSION: Tls.DEFAULT_MIN_VERSION,
     DEFAULT_MAX_VERSION: Tls.DEFAULT_MAX_VERSION,
     DEFAULT_CIPHERS: Tls.DEFAULT_CIPHERS,
+    tlsConnect: sourceOf(Tls.connect),
+    tlsCreateSecureContext: sourceOf(Tls.createSecureContext),
+    httpsAgentCreateConnection: sourceOf(
+      Https.Agent.prototype.createConnection,
+    ),
   };
 }
 
@@ -463,31 +478,51 @@ function processTlsSettings(): Record<string, unknown> {
 // client, the test setup) runs before this file, so the values that this
 // process has when the test starts are no reference.
 function newProcessTlsSettings(): Record<string, unknown> {
-  const names = Object.keys(processTlsSettings());
-  const script =
-    `const tls = require("node:tls");` +
-    `process.stdout.write(JSON.stringify(Object.fromEntries(` +
-    `${JSON.stringify(names)}.map((name) => [name, tls[name]]))));`;
-  let output: string;
+  const script = `
+    const tls = require("node:tls");
+    const https = require("node:https");
+    const sourceOf = (f) => Function.prototype.toString.call(f);
+    process.stdout.write(JSON.stringify({
+      DEFAULT_ECDH_CURVE: tls.DEFAULT_ECDH_CURVE,
+      DEFAULT_MIN_VERSION: tls.DEFAULT_MIN_VERSION,
+      DEFAULT_MAX_VERSION: tls.DEFAULT_MAX_VERSION,
+      DEFAULT_CIPHERS: tls.DEFAULT_CIPHERS,
+      tlsConnect: sourceOf(tls.connect),
+      tlsCreateSecureContext: sourceOf(tls.createSecureContext),
+      httpsAgentCreateConnection: sourceOf(https.Agent.prototype.createConnection),
+    }));`;
+  let parsed: unknown;
   try {
-    output = ChildProcess.execFileSync(
-      process.execPath,
-      [...process.execArgv, "-e", script],
-      {
-        encoding: "utf8",
-        timeout: 10_000,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
+    parsed = JSON.parse(
+      ChildProcess.execFileSync(
+        process.execPath,
+        [...process.execArgv, "-e", script],
+        {
+          encoding: "utf8",
+          timeout: 10_000,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ),
     );
   } catch (error) {
+    // SAFETY: an error of execFileSync() has the exit status and the signal
+    // of the child; they are only printed. A JSON error has neither.
+    const { status, signal } = (
+      typeof error === "object" && error !== null ? error : {}
+    ) as { status?: unknown; signal?: unknown };
     throw new Error(
-      `Cannot read the TLS settings of a new Node.js process: ${describeError(error)}`,
+      `Cannot read the TLS settings of a new Node.js process: ` +
+        `${error instanceof SyntaxError ? "its output is not JSON" : describeError(error)}` +
+        ` (exit status ${String(status)}, signal ${String(signal)})`,
     );
   }
-  const parsed: unknown = JSON.parse(output);
   const settings: Record<string, unknown> =
     typeof parsed === "object" && parsed !== null ? { ...parsed } : {};
-  if (!names.every((name) => typeof settings[name] === "string")) {
+  if (
+    !Object.keys(processTlsSettings()).every(
+      (name) => typeof settings[name] === "string",
+    )
+  ) {
     throw new Error(
       "A new Node.js process did not give a text for each TLS setting",
     );
@@ -656,7 +691,8 @@ function agentState(agent: {
 // each socket that it makes, it records whether the options that it gives to
 // tls.connect() have only that group. A request can add options that the
 // agent does not set, such as a secureContext, which has groups of its own.
-// A patch of tls.connect() itself is not seen.
+// A patch of tls.connect() itself is found by the check of the TLS settings
+// of the process (processTlsSettings()).
 class SingleGroupAgent extends Https.Agent {
   readonly group: string;
   readonly onlyGroupSockets = new WeakSet<object>();
@@ -684,7 +720,9 @@ class SingleGroupAgent extends Https.Agent {
   }
 }
 
-// The createConnection function of https.Agent when this file is loaded.
+// The createConnection function of https.Agent when this file is loaded. A
+// patch made before (when the client module is loaded) has another source
+// text than in a new Node.js process (processTlsSettings()).
 const HttpsAgentCreateConnection = Https.Agent.prototype.createConnection;
 
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
@@ -886,7 +924,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // started, and tls.connect() must offer what it offered before the first
     // connection of a client: a client
     // that changes a TLS setting after a handshake makes its later
-    // connections use it. A change after that time is not seen.
+    // connections use it. A change after that time is not seen, and neither
+    // is a change of native state behind an option, such as a call of
+    // setECDHCurve() on the native context of a secureContext.
     async function pingAndReadHandshake(
       makeClient: () => ClickHouseClient,
       what: string,
@@ -1257,14 +1297,34 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
     return (socket.getEphemeralKeyInfo() as { name?: unknown } | null)?.name;
   }
 
-  // Completes a handshake of tls.connect(), with the default groups, with a
-  // local server that allows only the given group and TLS version. Gives
-  // what handshakeOf() reads on the client, the group name that the runtime
-  // gives on the client, and the TLS version of the server's socket, or
-  // fails after 5 s.
+  // The TLS settings of the client of a local handshake: its own groups and
+  // TLS version, and for TLS 1.2 a cipher suite for the certificate of the
+  // fixture (an ECDSA key), on both peers. Thus the TLS settings of the
+  // process (a minimum TLS version, a cipher list, more key shares) do not
+  // change the handshake. With a group list with no "*", OpenSSL sends a key
+  // share for the first group only.
+  const Tls12Cipher = "ECDHE-ECDSA-AES128-GCM-SHA256";
+  function clientOptions(
+    groups: string,
+    version: Tls.SecureVersion,
+  ): Tls.ConnectionOptions {
+    return {
+      ecdhCurve: groups,
+      minVersion: version,
+      maxVersion: version,
+      ...(version === "TLSv1.2" && { ciphers: Tls12Cipher }),
+    };
+  }
+
+  // Completes a handshake of tls.connect() with the client options of
+  // clientOptions(), with a local server that allows only the given group
+  // and TLS version. Gives what handshakeOf() reads on the client, the group
+  // name that the runtime gives on the client, and the TLS version of the
+  // server's socket, or fails after 5 s.
   async function localHandshake(
     group: string,
     version: Tls.SecureVersion,
+    client: Tls.ConnectionOptions,
   ): Promise<{ client: Handshake; name: unknown; server: string | null }> {
     const serverSockets: Net.Socket[] = [];
     const server = Tls.createServer({
@@ -1273,6 +1333,7 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
       ecdhCurve: group,
       minVersion: version,
       maxVersion: version,
+      ...(version === "TLSv1.2" && { ciphers: Tls12Cipher }),
     });
     server.on("connection", (socket: Net.Socket) => {
       serverSockets.push(socket);
@@ -1286,24 +1347,25 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
         server.once("secureConnection", resolve);
         server.on("tlsClientError", reject);
       });
-      const client = Tls.connect({
+      const clientSocket = Tls.connect({
         host: "127.0.0.1",
         // SAFETY: the server listens on a TCP address (the "listening" event
         // above), so address() is an AddressInfo.
         port: (server.address() as Net.AddressInfo).port,
         servername: "localhost",
         ca: cert,
+        ...client,
       });
-      socket = client;
+      socket = clientSocket;
       const clientSide = new Promise<{ handshake: Handshake; name: unknown }>(
         (resolve, reject) => {
-          client.once("secureConnect", () =>
+          clientSocket.once("secureConnect", () =>
             resolve({
-              handshake: handshakeOf(client),
-              name: runtimeGroupName(client),
+              handshake: handshakeOf(clientSocket),
+              name: runtimeGroupName(clientSocket),
             }),
           );
-          client.on("error", reject);
+          clientSocket.on("error", reject);
         },
       );
       const timeout = new Promise<never>((_, reject) => {
@@ -1327,10 +1389,12 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
     }
   }
 
-  // Each group is in the default offer of every Node.js release. Only X25519
-  // has a key share in it, so a server that allows only prime256v1 or
-  // ffdhe2048 answers with a HelloRetryRequest. A reader that reports a fixed
-  // group, the first group of the offer, or TLS 1.3 for each handshake fails.
+  // Groups of the default offer of every Node.js release. The client offers
+  // them with a key share for X25519 only, so a server that allows only
+  // prime256v1 or ffdhe2048 answers with a HelloRetryRequest. A reader that
+  // reports a fixed group, the first group of the offer, or TLS 1.3 for each
+  // handshake fails.
+  const ClassicalGroups = "X25519:prime256v1:ffdhe2048";
   it.each([
     { what: "a key share", group: "X25519", keyShare: true },
     { what: "a HelloRetryRequest", group: "prime256v1", keyShare: false },
@@ -1338,16 +1402,21 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
   ])(
     "should read the group of a TLS 1.3 handshake with $what",
     async ({ group, keyShare }) => {
-      const offer = await readClientHello({});
+      const options = clientOptions(ClassicalGroups, "TLSv1.3");
+      const offer = await readClientHello(options);
       expect(
         offer.groups.includes(group),
-        `the default offer of tls.connect() has no ${group}`,
+        `the offer of the test client has no ${group}`,
       ).toBe(true);
       expect(
         offer.keyShares.includes(group),
-        `the default offer of tls.connect() has ${keyShare ? "no" : "a"} key share for ${group}`,
+        `the offer of the test client has ${keyShare ? "no" : "a"} key share for ${group}`,
       ).toBe(keyShare);
-      const { client, server } = await localHandshake(group, "TLSv1.3");
+      const { client, server } = await localHandshake(
+        group,
+        "TLSv1.3",
+        options,
+      );
       expect({ client, server }).toEqual({
         client: { protocol: "TLSv1.3", group },
         server: "TLSv1.3",
@@ -1356,7 +1425,11 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
   );
 
   it("should read the version and the group of a TLS 1.2 handshake", async () => {
-    const { client, server } = await localHandshake("X25519", "TLSv1.2");
+    const { client, server } = await localHandshake(
+      "X25519",
+      "TLSv1.2",
+      clientOptions(ClassicalGroups, "TLSv1.2"),
+    );
     expect({ client, server }).toEqual({
       client: { protocol: "TLSv1.2", group: "X25519" },
       server: "TLSv1.2",
@@ -1375,6 +1448,7 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
       const { client, name, server } = await localHandshake(
         HybridGroup,
         "TLSv1.3",
+        clientOptions(`${HybridGroup}:X25519`, "TLSv1.3"),
       );
       expect(server).toEqual("TLSv1.3");
       expect([HybridGroup, undefined]).toContain(name);
@@ -1566,8 +1640,13 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
     const ecdhCurve = Tls.DEFAULT_ECDH_CURVE;
     const ciphers = Tls.DEFAULT_CIPHERS;
     try {
-      Tls.DEFAULT_ECDH_CURVE = "X25519";
-      Tls.DEFAULT_CIPHERS = "TLS_AES_128_GCM_SHA256";
+      // Values that differ from the current ones (a process can start with
+      // one of them, for example through --tls-cipher-list).
+      Tls.DEFAULT_ECDH_CURVE = ecdhCurve === "X25519" ? "prime256v1" : "X25519";
+      Tls.DEFAULT_CIPHERS =
+        ciphers === "TLS_AES_128_GCM_SHA256"
+          ? "TLS_AES_256_GCM_SHA384"
+          : "TLS_AES_128_GCM_SHA256";
       expect(changedSettings(atStart, newProcessTlsSettings())).toEqual([]);
       expect(changedSettings(atStart, processTlsSettings())).toEqual([
         "DEFAULT_ECDH_CURVE",
@@ -1576,6 +1655,36 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
     } finally {
       Tls.DEFAULT_ECDH_CURVE = ecdhCurve;
       Tls.DEFAULT_CIPHERS = ciphers;
+    }
+  });
+
+  it("should give the new Node.js process the environment of this process", () => {
+    const atStart = newProcessTlsSettings();
+    // A cipher list that differs from the one at the start, as an option of
+    // NODE_OPTIONS (in place of one that it has already). The option does not
+    // conflict with the other TLS options of Node.js.
+    const ciphers =
+      atStart["DEFAULT_CIPHERS"] === "TLS_AES_128_GCM_SHA256"
+        ? "TLS_AES_256_GCM_SHA384"
+        : "TLS_AES_128_GCM_SHA256";
+    const nodeOptions = process.env["NODE_OPTIONS"];
+    try {
+      process.env["NODE_OPTIONS"] = [
+        ...(nodeOptions ?? "")
+          .split(" ")
+          .filter(
+            (option) =>
+              option !== "" && !option.startsWith("--tls-cipher-list"),
+          ),
+        `--tls-cipher-list=${ciphers}`,
+      ].join(" ");
+      expect(newProcessTlsSettings()["DEFAULT_CIPHERS"]).toEqual(ciphers);
+    } finally {
+      if (nodeOptions === undefined) {
+        delete process.env["NODE_OPTIONS"];
+      } else {
+        process.env["NODE_OPTIONS"] = nodeOptions;
+      }
     }
   });
 });
