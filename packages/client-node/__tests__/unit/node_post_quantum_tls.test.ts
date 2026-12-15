@@ -1,22 +1,23 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, afterAll, afterEach, beforeEach } from "vitest";
 import ChildProcess from "node:child_process";
 import { once } from "node:events";
-import * as fs from "node:fs";
+import * as Fs from "node:fs";
 import Https from "node:https";
 import Net from "node:net";
 import type { AddressInfo } from "node:net";
+import Os from "node:os";
 import Path from "node:path";
 import Tls from "node:tls";
 import { createClient, type ClickHouseClient } from "../../src";
-
-// A self-signed certificate for localhost and 127.0.0.1. To make a new one:
-// openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
-//   -days 36500 -subj "/CN=localhost" \
-//   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
-//   -keyout localhost.key -out localhost.crt
-const certsPath = "packages/client-node/__tests__/fixtures";
-const cert = fs.readFileSync(`${certsPath}/localhost.crt`);
-const key = fs.readFileSync(`${certsPath}/localhost.key`);
+import {
+  cert,
+  certsPath,
+  type ClientProcessReport,
+  type Connection,
+  connections,
+  key,
+  pingAndWait,
+} from "../utils/post_quantum_tls_clients";
 
 // TLS group code points (IANA "TLS Supported Groups" registry).
 const X25519 = 0x001d;
@@ -25,6 +26,8 @@ const P384 = 0x0018;
 const P521 = 0x0019;
 const ffdhe2048 = 0x0100;
 const ffdhe8192 = 0x0104;
+const brainpoolP384r1tls13 = 0x0020;
+const brainpoolP512r1tls13 = 0x0021;
 const SecP256r1MLKEM768 = 0x11eb;
 const X25519MLKEM768 = 0x11ec;
 const SecP384r1MLKEM1024 = 0x11ed;
@@ -135,13 +138,18 @@ const noSuitableKeyShare = serverReportsTlsErrors
 
 // The groups that the test server can use alone, for a server that refuses
 // the default groups of the client. Bun's BoringSSL can serve none of the
-// groups of the Node.js list, and Node.js offers P-521 by default.
+// groups of the Node.js list, and Node.js offers P-521 by default. A system
+// TLS configuration can add groups to the defaults, for example the other
+// hybrid groups and the FFDHE groups. Then the test takes the next group of
+// the list, and the list ends with the brainpool groups of TLS 1.3.
 const refusalGroups = isBun
   ? [{ name: "P-521", code: P521 }]
   : [
       { name: "SecP384r1MLKEM1024", code: SecP384r1MLKEM1024 },
       { name: "SecP256r1MLKEM768", code: SecP256r1MLKEM768 },
       { name: "ffdhe8192", code: ffdhe8192 },
+      { name: "brainpoolP512r1tls13", code: brainpoolP512r1tls13 },
+      { name: "brainpoolP384r1tls13", code: brainpoolP384r1tls13 },
     ];
 
 // The groups that a TLS ClientHello offers: the supported_groups extension,
@@ -270,7 +278,8 @@ async function stopServer(s: TestServer): Promise<void> {
 const runtimeDefaultEcdhCurve = Tls.DEFAULT_ECDH_CURVE;
 
 describe("[Node.js] TLS 1.3 key exchange", () => {
-  let server: TestServer | undefined;
+  // The servers of the running test, which afterEach stops.
+  const servers: TestServer[] = [];
   let client: ClickHouseClient | undefined;
 
   beforeEach(() => {
@@ -285,28 +294,38 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   afterEach(async () => {
     Tls.DEFAULT_ECDH_CURVE = runtimeDefaultEcdhCurve;
     const c = client;
-    const s = server;
     client = undefined;
-    server = undefined;
     try {
       await c?.close();
     } finally {
-      if (s !== undefined) {
+      for (const s of servers.splice(0)) {
         await stopServer(s);
       }
     }
   });
 
+  // A server that a test uses only for a short time, before its own servers.
+  async function stopTemporaryServer(s: TestServer): Promise<void> {
+    servers.splice(servers.indexOf(s), 1);
+    await stopServer(s);
+  }
+
   // The HTTPS server accepts only TLS 1.3 and the given group, so that the
   // handshake completes only if the client offers this group. Node.js cannot
   // report the groups of a connection, so the clients connect to a TCP proxy
-  // in front of the HTTPS server. The proxy counts the TLS connections and
-  // reads the ClientHello of each one. With closeAfterClientHello, the proxy
-  // closes each connection after its ClientHello and does not connect to the
-  // HTTPS server.
+  // in front of the HTTPS server. The proxy counts the connections, also a
+  // connection with no TLS, and reads the ClientHello of each one. When the
+  // first bytes of a connection are not a TLS handshake record, the entry of
+  // the connection is an error. The tests that ping in this process count
+  // the connections 250 ms after the ping ends (pingAndWait()), so that a
+  // connection that starts in that time is counted too. With closeAfterClientHello, the proxy closes each
+  // connection after its ClientHello and does not connect to the HTTPS
+  // server. With closeAfterResponse, the HTTPS server closes the connection
+  // after each response, so that each request of a client makes a new
+  // connection.
   async function startServer(
     ecdhCurve: string,
-    { closeAfterClientHello = false } = {},
+    { closeAfterClientHello = false, closeAfterResponse = false } = {},
   ): Promise<TestServer> {
     const https = Https.createServer(
       {
@@ -317,7 +336,10 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         ecdhCurve,
       },
       (_req, res) => {
-        res.writeHead(200, { "Content-Type": "text/plain; charset=UTF-8" });
+        res.writeHead(200, {
+          "Content-Type": "text/plain; charset=UTF-8",
+          ...(closeAfterResponse && { Connection: "close" }),
+        });
         res.end("Ok.\n");
       },
     );
@@ -363,7 +385,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       sockets: new Set(),
       clientHellos: [],
     };
-    server = s;
+    servers.push(s);
     // once() rejects if the server emits "error" (a failed bind) first.
     https.listen(0, "127.0.0.1");
     await once(https, "listening");
@@ -377,7 +399,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   }
 
   function createTlsClient(s: TestServer): ClickHouseClient {
-    client = createClient({ url: urlOf(s), tls: { ca_cert: cert } });
+    client = connections["tls option"](urlOf(s));
     return client;
   }
 
@@ -411,10 +433,11 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // join the ClientHello from several records (Bun ignores
   // setMaxSendFragment). The record size does not change the groups. With
   // defaultEcdhCurve, the new process first sets tls.DEFAULT_ECDH_CURVE to
-  // it.
+  // it. env is the environment of the new process.
   async function runtimeDefaultHandshake(
     s: TestServer,
     defaultEcdhCurve?: string,
+    env: NodeJS.ProcessEnv = process.env,
   ): Promise<void> {
     const script = [
       'const tls = require("node:tls");',
@@ -445,7 +468,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         Path.resolve(certsPath, "localhost.crt"),
         ...(defaultEcdhCurve === undefined ? [] : [defaultEcdhCurve]),
       ],
-      { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 },
+      { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000, env },
     );
     // The child can also write harmless warnings to stderr: only its exit
     // code tells whether the handshake failed.
@@ -454,6 +477,176 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     const [code] = await once(child, "close");
     expect(code, stderr).toBe(0);
   }
+
+  // Runs pingWhileTheDefaultChanges() of the test's client module in a new
+  // runtime process, with the environment env. The process reads the stock
+  // value of tls.DEFAULT_ECDH_CURVE, and sets it to firstDefault before it
+  // loads the client. It loads the TypeScript sources with the Vite servers
+  // that Vitest makes (createViteServer of vitest/node), a new server for each
+  // load. It writes its report on a line that starts with the marker.
+  async function clientProcess(
+    s: TestServer,
+    connection: Connection,
+    firstDefault: string,
+    lastDefault: string,
+    failureServers: TestServer[],
+    env: NodeJS.ProcessEnv,
+  ): Promise<ClientProcessReport & { stockDefault: string }> {
+    const marker = "CLIENT-PROCESS-REPORT ";
+    const script = [
+      'const tls = require("node:tls");',
+      "const [clientModule, connection, url, firstDefault, lastDefault, failureUrls] =",
+      "  process.argv.slice(1);",
+      "const stockDefault = tls.DEFAULT_ECDH_CURVE;",
+      "tls.DEFAULT_ECDH_CURVE = firstDefault;",
+      "const servers = [];",
+      "// Each load has its own Vite server, so it makes new module instances.",
+      "const load = async () => {",
+      '  const { createViteServer } = await import("vitest/node");',
+      "  const server = await createViteServer({",
+      "    configFile: false,",
+      '    logLevel: "silent",',
+      '    appType: "custom",',
+      "    server: { middlewareMode: true, watch: null, hmr: false, ws: false },",
+      "    optimizeDeps: { noDiscovery: true, include: [] },",
+      "  });",
+      "  servers.push(server);",
+      "  return server.ssrLoadModule(clientModule);",
+      "};",
+      "load()",
+      "  .then((m) =>",
+      "    m.pingWhileTheDefaultChanges(",
+      "      connection,",
+      "      url,",
+      "      stockDefault,",
+      "      lastDefault,",
+      "      JSON.parse(failureUrls),",
+      "      load,",
+      "    ),",
+      "  )",
+      "  .finally(() => Promise.all(servers.map((server) => server.close())))",
+      "  .then((report) =>",
+      `    console.log(${JSON.stringify(marker)} + JSON.stringify({ stockDefault, ...report })),`,
+      "  )",
+      "  .catch((err) => {",
+      "    console.error(err);",
+      "    process.exitCode = 1;",
+      "  });",
+    ].join("\n");
+    const child = ChildProcess.spawn(
+      process.execPath,
+      [
+        "-e",
+        script,
+        Path.resolve(
+          "packages/client-node/__tests__/utils/post_quantum_tls_clients.ts",
+        ),
+        connection,
+        urlOf(s),
+        firstDefault,
+        lastDefault,
+        JSON.stringify(failureServers.map(urlOf)),
+      ],
+      { stdio: ["ignore", "pipe", "pipe"], timeout: 30_000, env },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const [code] = await once(child, "close");
+    expect(code, stderr).toBe(0);
+    const line = stdout.split("\n").find((l) => l.startsWith(marker));
+    expect(line, stdout).toBeDefined();
+    return JSON.parse(line?.slice(marker.length) ?? "null");
+  }
+
+  // An OpenSSL config file that sets the default groups of OpenSSL to
+  // groups, as a later OpenSSL release can change them. Node.js reads it from
+  // the OPENSSL_CONF environment variable when it starts, and uses these
+  // groups for the stock default of tls.DEFAULT_ECDH_CURVE ("auto"). Node.js
+  // reads the nodejs_conf section, or the openssl_conf section with
+  // --openssl-shared-config. Bun reads no OpenSSL config.
+  let configDir: string | undefined;
+  afterAll(() => {
+    if (configDir !== undefined) {
+      Fs.rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+  function opensslConfigWithGroups(groups: string): string {
+    configDir ??= Fs.mkdtempSync(Path.join(Os.tmpdir(), "pq-tls-test-"));
+    const file = Path.join(
+      configDir,
+      `groups-${groups.replace(/:/g, "_")}.cnf`,
+    );
+    Fs.writeFileSync(
+      file,
+      [
+        "nodejs_conf = node_init",
+        "openssl_conf = node_init",
+        "[node_init]",
+        "ssl_conf = ssl_init",
+        "[ssl_init]",
+        "system_default = tls_defaults",
+        "[tls_defaults]",
+        `Groups = ${groups}`,
+        "",
+      ].join("\n"),
+    );
+    return file;
+  }
+
+  // The cached results of stockDefaultEcdhCurve() and trustStoreError(). A
+  // failure is not kept, so that a test that runs again (a retry in CI) tries
+  // again.
+  function cached<T>(make: () => Promise<T>): () => Promise<T> {
+    let result: Promise<T> | undefined;
+    return () => {
+      result ??= make().catch((err: unknown) => {
+        result = undefined;
+        throw err;
+      });
+      return result;
+    };
+  }
+
+  // The value of tls.DEFAULT_ECDH_CURVE in a new runtime process that does
+  // not load the client.
+  const stockDefaultEcdhCurve = cached(async () => {
+    const child = ChildProcess.spawn(
+      process.execPath,
+      ["-e", 'process.stdout.write(require("node:tls").DEFAULT_ECDH_CURVE)'],
+      { stdio: ["ignore", "pipe", "pipe"], timeout: 10_000 },
+    );
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
+    child.stderr.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
+    const [code] = await once(child, "close");
+    expect(code, stderr).toBe(0);
+    return stdout;
+  });
+
+  // The code of the error of a TLS connection to the test server with the
+  // trust store of the process (no ca option), or undefined when the
+  // connection succeeds: a client with no tls option gets the same result.
+  // Usually the process does not trust the test certificate, but a trust
+  // setting of the system or the environment (for example,
+  // NODE_EXTRA_CA_CERTS) can add it.
+  const trustStoreError = cached(async (): Promise<string | undefined> => {
+    const s = await startServer("X25519");
+    try {
+      const err = await tlsHandshake(s, { ca: undefined });
+      if (err === undefined) {
+        return undefined;
+      }
+      if (!("code" in err) || typeof err.code !== "string") {
+        throw err;
+      }
+      return err.code;
+    } finally {
+      await stopTemporaryServer(s);
+    }
+  });
 
   // Resolves with undefined when the server reports no TLS error in time,
   // and at once when the server cannot report one.
@@ -627,72 +820,59 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     );
   });
 
-  // The ways to give the client the TLS settings: the tls option (basic and
-  // mutual TLS), and a custom HTTPS agent with no ecdhCurve option. The
-  // server does not ask for the client certificate of mutual TLS. `ping` is
-  // the result of a ping to a server that accepts the client's groups.
+  // The connections of the client module (see `connections` there).
+  // pingError() gives the code of the error of a ping to a server that
+  // accepts the client's groups, or undefined for a successful ping. With no
+  // tls option, the client uses the trust store of the process, which
+  // usually does not trust the test certificate: then the ping fails at the
+  // certificate check, after the ClientHello.
+  const entry = (
+    connection: Connection,
+    pingError: () => Promise<string | undefined> = () =>
+      Promise.resolve(undefined),
+  ) => ({
+    connection,
+    create: (s: TestServer): ClickHouseClient => {
+      client = connections[connection](urlOf(s));
+      return client;
+    },
+    pingError,
+  });
   const clients = [
-    {
-      connection: "tls option",
-      create: createTlsClient,
-      ping: { success: true },
-    },
-    {
-      connection: "mutual tls option",
-      create: (s: TestServer): ClickHouseClient => {
-        client = createClient({
-          url: urlOf(s),
-          tls: { ca_cert: cert, cert, key },
-        });
-        return client;
-      },
-      ping: { success: true },
-    },
-    {
-      connection: "custom http_agent",
-      create: (s: TestServer): ClickHouseClient => {
-        client = createClient({
-          url: urlOf(s),
-          http_agent: new Https.Agent({ ca: cert, keepAlive: true }),
-        });
-        return client;
-      },
-      ping: { success: true },
-    },
+    entry("tls option"),
+    entry("mutual tls option"),
+    entry("custom http_agent"),
   ];
-  // With no tls option, the client does not trust the test certificate. So
-  // when the handshake gets to the certificate check, the ping fails there.
   const clientsAndUrlOnly = [
     ...clients,
-    {
-      connection: "https:// URL and no tls option",
-      create: (s: TestServer): ClickHouseClient => {
-        client = createClient({ url: urlOf(s) });
-        return client;
-      },
-      ping: {
-        success: false,
-        error: expect.objectContaining({
-          code: "DEPTH_ZERO_SELF_SIGNED_CERT",
-        }),
-      },
-    },
+    entry("https:// URL and no tls option", trustStoreError),
   ];
+  const expectedPing = (code: string | undefined) =>
+    code === undefined
+      ? { success: true }
+      : { success: false, error: expect.objectContaining({ code }) };
 
   // The client must offer the default groups of the runtime, not a fixed
-  // list, so that it gets the groups that later OpenSSL releases add.
+  // list, so that it gets the groups that later OpenSSL releases add. It
+  // must also leave the default of the process (tls.DEFAULT_ECDH_CURVE) as
+  // it is: a client that replaces it with an equal list offers the same
+  // groups, but changes the TLS settings of all other code of the process.
   it.each(clientsAndUrlOnly)(
     "should offer the same groups and key shares as tls.connect() with the default options ($connection)",
-    async ({ create, ping }) => {
+    async ({ create, pingError }) => {
+      const code = await pingError();
       const s = await startServer("X25519");
       await runtimeDefaultHandshake(s);
-      const result = await create(s).ping();
+      const c = create(s);
+      const result = await pingAndWait(c);
       // Checked first, so that a failure shows the groups.
       expect(s.clientHellos).toHaveLength(2);
       const [runtimeDefault, fromClient] = s.clientHellos;
       expect(runtimeDefault).not.toBeInstanceOf(Error);
       expect(fromClient).toEqual(runtimeDefault);
-      expect(result).toEqual(ping);
+      expect(result).toEqual(expectedPing(code));
+      await c.close();
+      expect(Tls.DEFAULT_ECDH_CURVE).toBe(await stockDefaultEcdhCurve());
     },
   );
 
@@ -706,20 +886,118 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     const changedDefault = "P-384:P-256:X25519";
     it.each(clientsAndUrlOnly)(
       "should offer the same groups and key shares as tls.connect() ($connection)",
-      async ({ create, ping }) => {
+      async ({ create, pingError }) => {
+        const code = await pingError();
         const s = await startServer("X25519");
         await runtimeDefaultHandshake(s, changedDefault);
         const c = create(s);
         Tls.DEFAULT_ECDH_CURVE = changedDefault;
-        const result = await c.ping();
+        const result = await pingAndWait(c);
         expect(s.clientHellos).toEqual([
           { groups: [P384, P256, X25519], keyShares: [P384] },
           { groups: [P384, P256, X25519], keyShares: [P384] },
         ]);
-        expect(result).toEqual(ping);
+        expect(result).toEqual(expectedPing(code));
       },
     );
   });
+
+  // A client must also keep a default that the application sets before it
+  // loads or first uses the client: a client that resets the default, or
+  // reads it once and keeps it, passes the test above. In this test process,
+  // the Vitest setup file loads the client, and the tests above use it, before
+  // a test changes the default. So this test runs the client in a new runtime
+  // process that sets the default before it loads the client. There, the
+  // clients ping while the default changes (see pingWhileTheDefaultChanges()),
+  // to a server that closes the connection after each response, so that each
+  // ping makes a new connection. Each ClientHello must have the groups of the
+  // default at the time of its ping, and the default must stay as the process
+  // set it, also after the clients close. On Node.js, the process has an
+  // OpenSSL config that changes the stock default groups, so that a client
+  // with a fixed copy of today's groups for the stock default fails. The
+  // references come from tls.connect() in new processes with the same
+  // environment. With the stock default, and again with the last default,
+  // the process also pings a server that closes the connection after the
+  // ClientHello and, where the hybrid tests run, a server that refuses the
+  // client's groups. The process ends only when the timers of the clients
+  // have run, so that the count of these servers also has a connection that
+  // a client starts later. For a timer that does not keep the process alive
+  // (unref()), the process waits 250 ms after its last ping.
+  describe.runIf(clientHonorsEcdhCurve)(
+    "with a default that is set before the client is loaded",
+    () => {
+      const firstDefault = "P-384:P-256:X25519";
+      const lastDefault = "P-256:X25519:P-384";
+      it.each(clientsAndUrlOnly)(
+        "should offer the default groups at the time of each ping and keep the default ($connection)",
+        async ({ connection, pingError }) => {
+          const code = await pingError();
+          const stockDefault = await stockDefaultEcdhCurve();
+          const failureServers = [
+            await startServer("X25519", { closeAfterClientHello: true }),
+          ];
+          if (runHybridTests) {
+            const group = await groupNotOfferedByDefault();
+            failureServers.push(await startServer(group.name));
+          }
+          const s = await startServer("X25519", { closeAfterResponse: true });
+          const env = {
+            ...process.env,
+            OPENSSL_CONF: opensslConfigWithGroups("X25519:P-521:P-256"),
+          };
+          await runtimeDefaultHandshake(s, firstDefault, env);
+          await runtimeDefaultHandshake(s, undefined, env);
+          await runtimeDefaultHandshake(s, lastDefault, env);
+          const report = await clientProcess(
+            s,
+            connection,
+            firstDefault,
+            lastDefault,
+            failureServers,
+            env,
+          );
+          expect(s.clientHellos).toHaveLength(9);
+          const [first, stock, last, ...fromClient] = s.clientHellos;
+          expect(first).toEqual({
+            groups: [P384, P256, X25519],
+            keyShares: [P384],
+          });
+          expect(last).toEqual({
+            groups: [P256, X25519, P384],
+            keyShares: [P256],
+          });
+          expect(stock).toEqual(
+            isBun
+              ? expect.objectContaining({ groups: expect.any(Array) })
+              : { groups: [X25519, P521, P256], keyShares: [X25519] },
+          );
+          expect(fromClient).toEqual([first, stock, last, last, last, stock]);
+          for (const failureServer of failureServers) {
+            expect(failureServer.clientHellos).toEqual([stock, last]);
+          }
+          const ping =
+            code === undefined ? { success: true } : { success: false, code };
+          expect(report).toEqual({
+            stockDefault,
+            pings: [
+              { ...ping, defaultEcdhCurve: firstDefault },
+              { ...ping, defaultEcdhCurve: stockDefault },
+              { ...ping, defaultEcdhCurve: lastDefault },
+              { ...ping, defaultEcdhCurve: lastDefault },
+              { ...ping, defaultEcdhCurve: lastDefault },
+              { ...ping, defaultEcdhCurve: stockDefault },
+            ],
+            failures: [stockDefault, lastDefault].flatMap((defaultEcdhCurve) =>
+              failureServers.map(() =>
+                expect.objectContaining({ success: false, defaultEcdhCurve }),
+              ),
+            ),
+            defaultAfterClose: lastDefault,
+          });
+        },
+      );
+    },
+  );
 
   // A client that tries again when the server closes the connection during
   // the handshake can make a second connection with other groups.
@@ -727,7 +1005,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     "should not connect again when the server closes the connection after the ClientHello ($connection)",
     async ({ create }) => {
       const s = await startServer("X25519", { closeAfterClientHello: true });
-      expect(await create(s).ping()).toEqual({
+      expect(await pingAndWait(create(s))).toEqual({
         success: false,
         error: expect.any(Error),
       });
@@ -746,8 +1024,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     const s = await startServer("X25519");
     await runtimeDefaultHandshake(s);
     const reference = onlyClientHello(s);
-    server = undefined;
-    await stopServer(s);
+    await stopTemporaryServer(s);
     const group = refusalGroups.find(
       ({ code }) => !reference.groups.includes(code),
     );
@@ -770,7 +1047,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       "should connect to a server that accepts only X25519MLKEM768 in one TLS connection with a X25519MLKEM768 key share ($connection)",
       async ({ create }) => {
         const s = await startServer("X25519MLKEM768");
-        expect(await create(s).ping()).toEqual({ success: true });
+        expect(await pingAndWait(create(s))).toEqual({ success: true });
         expect(s.clientHellos).toEqual([
           expect.objectContaining({
             keyShares: expect.arrayContaining([X25519MLKEM768]),
@@ -788,7 +1065,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
       async ({ create }) => {
         const group = await groupNotOfferedByDefault();
         const s = await startServer(group.name);
-        const result = await create(s).ping();
+        const result = await pingAndWait(create(s));
         // Checked first: a client that offers this group connects, and then
         // the test fails here, not at the ping result.
         expect(s.clientHellos).toEqual([
@@ -845,7 +1122,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
           url: urlOf(s),
           http_agent: new Https.Agent({ ca: cert, ecdhCurve }),
         });
-        expect(await client.ping()).toEqual({
+        expect(await pingAndWait(client)).toEqual({
           success: false,
           error: expect.any(Error),
         });
@@ -855,16 +1132,86 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     );
   });
 
+  // The client offers the groups of the ecdhCurve option of a custom agent
+  // in the order of the option, also a group that the runtime does not offer
+  // by default (Node.js: ffdhe8192; Bun: P-521), and also when the
+  // application changes the default of the process. The cases with classical
+  // groups only run on every runtime whose client honors the option, and the
+  // case with the hybrid group where the runtime knows X25519MLKEM768
+  // (Node.js with OpenSSL 3.5, Bun 1.4.0 and later). The key shares follow
+  // the rules of the recorder tests. A first key share for P-256 or P-384
+  // gets a HelloRetryRequest for X25519, in the same connection.
+  describe.runIf(clientHonorsEcdhCurve)(
+    "with the ecdhCurve option of a custom http_agent",
+    () => {
+      const cases = [
+        {
+          runs: true,
+          ecdhCurve: "X25519",
+          groups: [X25519],
+          keyShares: [X25519],
+        },
+        isBun
+          ? {
+              runs: true,
+              ecdhCurve: "P-384:P-521:X25519",
+              groups: [P384, P521, X25519],
+              keyShares: [P384],
+            }
+          : {
+              runs: true,
+              ecdhCurve: "P-384:ffdhe8192:X25519",
+              groups: [P384, ffdhe8192, X25519],
+              keyShares: [P384],
+            },
+        {
+          runs: isBun || hybridSupport.supported !== false,
+          ecdhCurve: "P-256:X25519MLKEM768:X25519",
+          groups: [P256, X25519MLKEM768, X25519],
+          keyShares: isBun ? [P256, X25519MLKEM768] : [P256],
+        },
+      ];
+      for (const { runs, ecdhCurve, groups, keyShares } of cases) {
+        it.runIf(runs)(
+          `should offer the groups of the option in its order when the default changes (${ecdhCurve})`,
+          async () => {
+            const s = await startServer("X25519");
+            const defaultBefore = Tls.DEFAULT_ECDH_CURVE;
+            client = createClient({
+              url: urlOf(s),
+              http_agent: new Https.Agent({ ca: cert, ecdhCurve }),
+            });
+            // The option of the agent must not become the default of the
+            // process, when the client is created or when it connects.
+            expect(Tls.DEFAULT_ECDH_CURVE).toBe(defaultBefore);
+            Tls.DEFAULT_ECDH_CURVE = "P-256";
+            const result = await pingAndWait(client);
+            expect(s.clientHellos).toEqual([{ groups, keyShares }]);
+            expect(result).toEqual({ success: true });
+            expect(Tls.DEFAULT_ECDH_CURVE).toBe("P-256");
+            await client.close();
+            expect(Tls.DEFAULT_ECDH_CURVE).toBe("P-256");
+          },
+        );
+      }
+    },
+  );
+
   // A client that offers only the hybrid group first, and then a classical
   // group in a second connection, makes two TLS connections here. A
-  // HelloRetryRequest for X25519 is a valid part of one connection.
-  it("should connect to a server that accepts only X25519 in one TLS connection", async () => {
-    const s = await startServer("X25519");
-    expect(await createTlsClient(s).ping()).toEqual({ success: true });
-    expect(s.clientHellos).toEqual([
-      expect.objectContaining({
-        groups: expect.arrayContaining([X25519]),
-      }),
-    ]);
-  });
+  // HelloRetryRequest for X25519 is a valid part of one connection. Bun's
+  // test server ignores its ecdhCurve option before Bun 1.4.4. There it also
+  // accepts the hybrid group alone, so the test does not run.
+  it.runIf(serverHonorsEcdhCurve)(
+    "should connect to a server that accepts only X25519 in one TLS connection",
+    async () => {
+      const s = await startServer("X25519");
+      expect(await pingAndWait(createTlsClient(s))).toEqual({ success: true });
+      expect(s.clientHellos).toEqual([
+        expect.objectContaining({
+          groups: expect.arrayContaining([X25519]),
+        }),
+      ]);
+    },
+  );
 });
