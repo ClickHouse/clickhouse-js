@@ -15,45 +15,84 @@ import {
 import { EnvKeys, getFromEnv } from "@test/utils/env";
 import { TestEnv, isOnEnv } from "@test/utils/test_env";
 
-// Checks that the client completes a TLS 1.3 handshake with ClickHouse Cloud,
-// with its default TLS settings, and logs the key exchange group.
+// Checks that the client completes a hybrid post-quantum TLS 1.3 handshake
+// with ClickHouse Cloud, with its default TLS settings, and logs the key
+// exchange group.
 //
 // The client does not set the TLS groups: Node.js offers the default groups
 // of the OpenSSL that it links. OpenSSL 3.5 is the first release with the
-// hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+, 24.5+ and 26).
-// Cloud is still rolling out this group, so the classical group X25519
-// passes, unless strict mode is on: with CH_EXPECT_HYBRID_KEX=1, the test
-// fails unless the handshake is hybrid.
+// hybrid post-quantum group X25519MLKEM768. A fixed table (below) gives the
+// Node.js releases that offer it by default, and a test compares the table
+// with what the runtime offers, so that a Node.js release that changes its
+// groups fails the test until the table is updated.
 //
-// With the default settings, Node.js 22, 24 and 26 send key shares for
-// X25519MLKEM768 and X25519 only, and Cloud keeps X25519 as its classical
-// group: a classical Cloud endpoint selects X25519 with no HelloRetryRequest.
-// Node.js does not show a HelloRetryRequest, so the test cannot tell a group
-// that the server asked for from a group that the client sent. Thus the test
-// passes only the hybrid groups, the classical groups of the default key
-// shares, and X25519 when the default groups have it (a classical Cloud
-// endpoint asks for it in a HelloRetryRequest when the client sends no
-// X25519 key share), also when strict mode is off. It reads the default key
-// shares and groups at run time, from the ClientHello of tls.connect() with
-// the default settings to a local listener: a release of Node.js can change
-// them.
+// On a runtime with hybrid support, the Cloud test fails unless the
+// handshake is hybrid. Cloud rolls out the hybrid group one connection at a
+// time: until the rollout reaches an endpoint, a handshake with this endpoint
+// is classical and the test fails. On a runtime with no hybrid support, the
+// handshake must use a classical group.
 //
-// Each connection logs one line, with the same keys in each ClickHouse client:
+// Each connection logs one line, with the same keys in each ClickHouse client
+// (strict=1: the hybrid check is always on):
 //   PQ-TLS protocol=https tls=<version> group=<group> hybrid_support=<yes|no:<reason>>
-//     stack=<Node.js and OpenSSL versions> cloud=<provider>/<region> strict=<0|1>
+//     stack=<Node.js and OpenSSL versions> cloud=<provider>/<region> strict=1
 // getEphemeralKeyInfo() gives the group. For a hybrid group, Node.js 24 and 26
 // give its name (type TLSGroup), but Node.js 22 gives an empty object: the
-// line then shows group=unknown, and strict mode relies on one more
-// connection that offers only the hybrid group (a classical service refuses
-// it).
+// line then shows group=unknown, and the test makes one more connection that
+// offers only the hybrid group (a classical service refuses it).
 // The messages of this test never show a host name, the credentials or the
 // text of a server response.
 
 const HybridGroup = "X25519MLKEM768";
 // The hybrid ML-KEM groups of OpenSSL 3.5.
 const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
-// The classical group of Cloud.
-const CloudClassicalGroup = "X25519";
+
+// The official Node.js builds that offer X25519MLKEM768 by default (the
+// "Post-quantum TLS" column of packages/client-node/README.md): for each
+// release line, the first release with OpenSSL 3.5 or later. The releases
+// before it have OpenSSL 3.0, with no hybrid group. A release line that is
+// not in the table fails the test: add it.
+const HybridSince = new Map<number, string>([
+  [22, "22.20.0"],
+  [24, "24.5.0"],
+  [26, "26.0.0"],
+]);
+
+function isVersionAtLeast(version: string, minimum: string): boolean {
+  const parts = version.split(".").map((part) => parseInt(part, 10) || 0);
+  const minimumParts = minimum.split(".").map((part) => parseInt(part, 10));
+  for (let i = 0; i < minimumParts.length; i++) {
+    const part = parts[i] ?? 0;
+    const minimumPart = minimumParts[i] ?? 0;
+    if (part !== minimumPart) {
+      return part > minimumPart;
+    }
+  }
+  return true;
+}
+
+// Gives "yes", or "no:<reason>": the hybrid support that the table gives to
+// this runtime. A Node.js build that links the OpenSSL of the system (not an
+// official build) offers the groups of that OpenSSL.
+function expectedHybridSupport(): string {
+  const node = process.versions.node;
+  const openssl = process.versions.openssl ?? "unknown";
+  if (process.config.variables.node_shared_openssl) {
+    return isVersionAtLeast(openssl, "3.5")
+      ? "yes"
+      : `no:system-OpenSSL-${openssl}-before-3.5`;
+  }
+  const since = HybridSince.get(parseInt(node, 10));
+  if (since === undefined) {
+    throw new Error(
+      `Node.js ${node} is not in the table of the Node.js releases with ` +
+        `${HybridGroup}: add its release line to the table`,
+    );
+  }
+  return isVersionAtLeast(node, since)
+    ? "yes"
+    : `no:Node.js-${node}-before-${since}`;
+}
 
 // The names that getEphemeralKeyInfo() gives to the TLS group code points.
 const GroupNames = new Map<number, string>([
@@ -197,12 +236,8 @@ async function readClientHello(
   return hello;
 }
 
-// Empty or 0: off. Another value fails the test (beforeAll), so that a
-// wrong value does not turn strict mode off with no error.
-const strictValue = process.env["CH_EXPECT_HYBRID_KEX"] ?? "";
-const strict = strictValue === "1";
 // A retry can connect to another endpoint of the service, and hide a
-// TLS 1.2 or classical handshake: the checked tests do not retry.
+// TLS 1.2 or classical handshake: the checked test does not retry.
 const NoRetry = { retry: 0 };
 
 // The Cloud job stops after 5 minutes, and its steps before the tests take
@@ -210,8 +245,9 @@ const NoRetry = { retry: 0 };
 // started before can end up to twice its request timeout later.
 const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
-// stalled handshake fails the ping after about twice this time, so that
-// both checked tests fail in the Cloud job, not after it stops.
+// stalled handshake fails a ping after about twice this time, so that the
+// test fails in the Cloud job, not after it stops (Node.js 22 makes two
+// checked pings).
 const CheckTimeoutMs = 20_000;
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
@@ -270,19 +306,6 @@ function describeError(error: unknown): string {
   return parts.join(" ");
 }
 
-// Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
-// check also gives "no" on Bun.
-function hybridSupport(): string {
-  const version = process.versions.openssl ?? "";
-  const [major = 0, minor = 0] = version
-    .split(".")
-    .map((part) => parseInt(part, 10));
-  if (major > 3 || (major === 3 && minor >= 5)) {
-    return "yes";
-  }
-  return `no:OpenSSL-${version || "unknown"}-before-3.5`;
-}
-
 // The host names of Cloud services are <id>.<region>.<provider>.clickhouse.cloud.
 // A private endpoint has one more label before the provider: vpce (AWS),
 // p (GCP) or privatelink (Azure).
@@ -316,16 +339,30 @@ function isHybrid(group: string): boolean {
   return HybridGroups.includes(group);
 }
 
+describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
+  it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
+    const expected = expectedHybridSupport();
+    const offered = (await readClientHello({})).groups.includes(HybridGroup);
+    expect(
+      offered,
+      `Node.js ${process.versions.node} (OpenSSL ${process.versions.openssl}) ` +
+        `${offered ? "offers" : "does not offer"} ${HybridGroup} by default, ` +
+        `but the table of this test gives hybrid_support=${expected}: ` +
+        `update the table (and the README)`,
+    ).toBe(expected === "yes");
+  });
+});
+
 describe.skipIf(!isOnEnv(TestEnv.Cloud))(
   "[Node.js] TLS key exchange with ClickHouse Cloud",
   () => {
     let host: string;
     let password: string;
-    // The groups that the default-settings test accepts (see above).
-    let acceptedGroups: string[];
-    // The key share groups of tls.connect() with the default settings.
-    let defaultKeyShares: string[];
-    let client: ClickHouseClient | undefined;
+    // "yes" or "no:<reason>", from the table.
+    let support: string;
+    // The hybrid groups that tls.connect() offers with the default settings.
+    let defaultHybridGroups: string[];
+    let clients: ClickHouseClient[] = [];
     let agent: Https.Agent | undefined;
 
     function createCloudClient(
@@ -348,25 +385,25 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       }
     }
 
+    function createCheckedClient(httpAgent?: Https.Agent): ClickHouseClient {
+      const c = createCloudClient(CheckTimeoutMs, httpAgent);
+      clients.push(c);
+      return c;
+    }
+
     // The service can be idle. Wake it up with a client whose connections
-    // the test does not check, so that each test pings only once. A ping
-    // that fails quickly (for example, a 503 while the service starts) is
-    // tried again 1 s later, until the wake-up period ends. A TLS,
-    // certificate or DNS error stops the wake-up at once. Each failed ping
-    // is printed, so that the log has the reason also when the job stops.
+    // the test does not check, so that each checked client pings only once.
+    // A ping that fails quickly (for example, a 503 while the service
+    // starts) is tried again 1 s later, until the wake-up period ends. A
+    // TLS, certificate or DNS error stops the wake-up at once. Each failed
+    // ping is printed, so that the log has the reason also when the job
+    // stops.
     beforeAll(async () => {
-      if (!["", "0", "1"].includes(strictValue)) {
-        throw new Error("CH_EXPECT_HYBRID_KEX must be empty, 0 or 1");
-      }
-      const defaultHello = await readClientHello({});
-      defaultKeyShares = defaultHello.keyShares;
-      if (defaultKeyShares.length === 0) {
-        throw new Error("tls.connect() sent no key share");
-      }
-      acceptedGroups = [...HybridGroups, ...defaultKeyShares, "unknown"];
-      if (defaultHello.groups.includes(CloudClassicalGroup)) {
-        acceptedGroups.push(CloudClassicalGroup);
-      }
+      support = expectedHybridSupport();
+      const offer = await readClientHello({});
+      defaultHybridGroups = HybridGroups.filter((group) =>
+        offer.groups.includes(group),
+      );
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
       const wakeUpClient = createCloudClient(10_000);
@@ -398,10 +435,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     });
 
     afterEach(async () => {
-      const c = client;
-      client = undefined;
+      const closing = clients;
+      clients = [];
       try {
-        await c?.close();
+        await Promise.all(closing.map((c) => c.close()));
       } finally {
         agent?.destroy();
         agent = undefined;
@@ -411,9 +448,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     function logLine(handshake: Handshake, group: string): void {
       console.log(
         `PQ-TLS protocol=https tls=${handshake.protocol} group=${group}` +
-          ` hybrid_support=${hybridSupport()}` +
+          ` hybrid_support=${support}` +
           ` stack=Node.js ${process.versions.node} OpenSSL ${process.versions.openssl}` +
-          ` cloud=${cloudOf(host)} strict=${strict ? 1 : 0}`,
+          ` cloud=${cloudOf(host)} strict=1`,
       );
     }
 
@@ -516,59 +553,48 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     }
 
     it(
-      "should complete a TLS 1.3 handshake with the default TLS settings",
+      "should complete a hybrid TLS 1.3 handshake with the default TLS settings",
       NoRetry,
       async () => {
-        client = createCloudClient(CheckTimeoutMs);
-        const handshake = await pingAndReadHandshake(client, "Ping");
+        const handshake = await pingAndReadHandshake(
+          createCheckedClient(),
+          "Ping",
+        );
         expect(handshake.protocol).toEqual("TLSv1.3");
-        // Node.js 22 gives no name for a hybrid group: "unknown".
-        expect(
-          acceptedGroups,
-          `the handshake used ${handshake.group}; with the default settings, ` +
-            `tls.connect() sends key shares for ${defaultKeyShares.join(", ")}`,
-        ).toContain(handshake.group);
-        if (
-          strict &&
-          hybridSupport() === "yes" &&
-          handshake.group !== "unknown"
-        ) {
-          expect(
-            isHybrid(handshake.group),
-            `strict mode: the handshake must use a hybrid group, got ${handshake.group}`,
-          ).toBe(true);
-        }
-      },
-    );
-
-    // Node.js 22 does not give the hybrid group (see above). Thus strict
-    // mode makes one more connection that offers only the hybrid group: a
-    // classical service refuses it.
-    it(
-      `should connect with only ${HybridGroup} in strict mode`,
-      NoRetry,
-      async ({ skip }) => {
-        if (!strict) {
-          skip("strict mode is off (CH_EXPECT_HYBRID_KEX is not 1)");
-        }
-        const support = hybridSupport();
         if (support !== "yes") {
-          skip(`the runtime has no ${HybridGroup} (${support})`);
+          // The table gives no hybrid support: the group must be classical.
+          expect(
+            handshake.group !== "unknown" && !isHybrid(handshake.group),
+            `hybrid_support=${support}, but the handshake used ` +
+              `${handshake.group}: update the table of this test`,
+          ).toBe(true);
+          return;
         }
-        // A test-only agent; the client never sets the TLS groups itself.
+        if (handshake.group !== "unknown") {
+          expect(
+            defaultHybridGroups,
+            `the handshake used ${handshake.group}, not a hybrid group of ` +
+              `the default offer: the Cloud endpoint is classical, or the ` +
+              `client did not offer the hybrid group`,
+          ).toContain(handshake.group);
+          return;
+        }
+        // Node.js 22 gives no name for a hybrid group (see above). Thus one
+        // more connection offers only the hybrid group: a classical service
+        // refuses it. A test-only agent; the client never sets the TLS
+        // groups itself.
         agent = new Https.Agent({
           keepAlive: true,
           minVersion: "TLSv1.3",
           ecdhCurve: HybridGroup,
         });
-        client = createCloudClient(CheckTimeoutMs, agent);
-        const handshake = await pingAndReadHandshake(
-          client,
+        const probe = await pingAndReadHandshake(
+          createCheckedClient(agent),
           `Ping with only ${HybridGroup}`,
           { agent, group: HybridGroup },
         );
-        expect(handshake.protocol).toEqual("TLSv1.3");
-        expect([HybridGroup, "unknown"]).toContain(handshake.group);
+        expect(probe.protocol).toEqual("TLSv1.3");
+        expect([HybridGroup, "unknown"]).toContain(probe.group);
       },
     );
   },
@@ -582,7 +608,8 @@ describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
     });
   });
 
-  it.skipIf(hybridSupport() !== "yes")(
+  // OpenSSL before 3.5 sends one key share, and has no hybrid group.
+  it.skipIf(!isVersionAtLeast(process.versions.openssl ?? "0", "3.5"))(
     "should read two key shares",
     async () => {
       expect(
