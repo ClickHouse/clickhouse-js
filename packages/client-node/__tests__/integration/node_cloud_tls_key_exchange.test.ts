@@ -317,9 +317,9 @@ const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
 // stalled handshake fails a ping after about twice this time (40 s, #1380).
 // With group=unknown, the test makes two checked pings, and each waits
-// LateConnectionWindowMs more. In the worst case, the test thus ends about
-// 3 min 10 s + 2 min 20 s + 81 s (about 7 minutes) into the job, before the
-// job stops.
+// LateConnectionWindowMs more and then reads one local ClientHello (at most
+// 5 s). In the worst case, the test thus ends about 3 min 10 s + 2 min 20 s
+// + 91 s (about 7 minutes) into the job, before the job stops.
 const CheckTimeoutMs = 20_000;
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
@@ -448,6 +448,20 @@ function changedSettings(
     .map((name) => (/^\w+$/.test(name) ? name : "(another setting)"));
 }
 
+// The options of an agent and the function with which it makes its
+// connections.
+function agentState(agent: {
+  options: Record<string, unknown>;
+}): Record<string, unknown> {
+  return {
+    ...agent.options,
+    // SAFETY: an http.Agent has a createConnection method, which the
+    // declared type of this parameter does not have; it is only compared.
+    createConnection: (agent as { createConnection?: unknown })
+      .createConnection,
+  };
+}
+
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
   it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
     const row = expectedHybridSupport();
@@ -534,7 +548,26 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     beforeAll(async () => {
       support = expectedHybridSupport().support;
       initialProcessSettings = processTlsSettings();
-      defaultOffer = await readClientHello({});
+      // The test counts the connections of the client through the
+      // net.client.socket channel. Some older Node.js releases (such as
+      // 22.14.0 and 24.0.0) do not publish a TLS socket there.
+      let published = 0;
+      const onSocket = () => {
+        published++;
+      };
+      DiagnosticsChannel.subscribe("net.client.socket", onSocket);
+      try {
+        defaultOffer = await readClientHello({});
+      } finally {
+        DiagnosticsChannel.unsubscribe("net.client.socket", onSocket);
+      }
+      if (published !== 1) {
+        throw new Error(
+          `Node.js ${process.versions.node} published ${published} ` +
+            `net.client.socket events for one TLS connection, not 1: the ` +
+            `test cannot count the connections of the client`,
+        );
+      }
       defaultHybridGroups = HybridGroups.filter((group) =>
         defaultOffer.groups.includes(group),
       );
@@ -598,12 +631,17 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // so a connection with no TLS counts at once. Each test file runs in its
     // own worker, so the channels see only the connections of this test.
     // With a restricted agent, the ping must use a socket of
-    // this agent. The agent offers only one group, so a completed handshake
-    // on its socket used this group: it is logged for group=unknown.
-    // After the ping, the agent of the request and the process must have the
-    // TLS settings that they had before it, and tls.connect() must offer what
-    // it offered before the first connection: a client that changes a TLS
-    // setting after a handshake makes its later connections use it.
+    // this agent, and the agent must have the group list of the test when the
+    // request is created. The agent offers only one group, so a completed
+    // handshake on its socket used this group: it is logged for
+    // group=unknown.
+    // After the ping and LateConnectionWindowMs, the agent of the request
+    // must have the options and the createConnection function that it had
+    // when the request was created, the process must have its TLS settings
+    // of before the first connection, and tls.connect() must offer what it
+    // offered then: a client that changes a TLS setting after a handshake
+    // makes its later connections use it. A change after that time is not
+    // seen.
     async function pingAndReadHandshake(
       c: ClickHouseClient,
       what: string,
@@ -618,6 +656,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         agent: { options: Record<string, unknown> };
         before: Record<string, unknown>;
       }> = [];
+      // With a restricted agent: each request used this agent, with the
+      // group list of the test when the request started.
+      let restrictedOfferKept = restricted !== undefined;
       const isRestrictedSocket = (socket: Net.Socket) =>
         restricted !== undefined &&
         Object.values(restricted.agent.sockets).some(
@@ -639,9 +680,12 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           };
         });
       };
-      const onRequestStart = (message: unknown) => {
-        // SAFETY: the http.client.request.start channel gives { request }
-        // with the ClientRequest that starts.
+      // Node.js publishes http.client.request.created when it creates the
+      // request, before the agent makes its socket (http.client.request.start
+      // comes later, after the socket listeners of the client ran).
+      const onRequestCreated = (message: unknown) => {
+        // SAFETY: the http.client.request.created channel gives { request }
+        // with the ClientRequest that was created.
         const { request } = message as { request: Http.ClientRequest };
         // SAFETY: a ClientRequest keeps the agent that it uses in its agent
         // field, which its declared type does not have. The value and its
@@ -655,8 +699,20 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           // SAFETY: the options of an agent are an object (checked above),
           // read only by their own keys.
           const agent = requestAgent as { options: Record<string, unknown> };
-          agentSettings.push({ agent, before: { ...agent.options } });
+          agentSettings.push({ agent, before: agentState(agent) });
         }
+        if (
+          restricted !== undefined &&
+          (requestAgent !== restricted.agent ||
+            restricted.agent.options.ecdhCurve !== restricted.group)
+        ) {
+          restrictedOfferKept = false;
+        }
+      };
+      const onRequestStart = (message: unknown) => {
+        // SAFETY: the http.client.request.start channel gives { request }
+        // with the ClientRequest that starts.
+        const { request } = message as { request: Http.ClientRequest };
         request.once("response", () => {
           const socket = request.socket;
           if (socket === null) {
@@ -670,6 +726,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         });
       };
       DiagnosticsChannel.subscribe("net.client.socket", onSocket);
+      DiagnosticsChannel.subscribe(
+        "http.client.request.created",
+        onRequestCreated,
+      );
       DiagnosticsChannel.subscribe("http.client.request.start", onRequestStart);
       let result: PingResult;
       try {
@@ -678,6 +738,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       } finally {
         DiagnosticsChannel.unsubscribe("net.client.socket", onSocket);
         DiagnosticsChannel.unsubscribe(
+          "http.client.request.created",
+          onRequestCreated,
+        );
+        DiagnosticsChannel.unsubscribe(
           "http.client.request.start",
           onRequestStart,
         );
@@ -685,7 +749,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       const changedAgentSettings = [
         ...new Set(
           agentSettings.flatMap(({ agent, before }) =>
-            changedSettings(before, { ...agent.options }),
+            changedSettings(before, agentState(agent)),
           ),
         ),
       ];
@@ -699,6 +763,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
             handshake,
             handshake.group === "unknown" &&
               restricted !== undefined &&
+              restrictedOfferKept &&
               restrictedSockets.has(socket)
               ? restricted.group
               : handshake.group,
@@ -728,6 +793,11 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       ) {
         throw new Error(`${what}: the ping did not use the test's agent`);
       }
+      if (restricted !== undefined && !restrictedOfferKept) {
+        throw new Error(
+          `${what}: the request did not use the test's agent with its group list`,
+        );
+      }
       if (agentSettings.length !== 1) {
         throw new Error(
           `${what}: expected 1 request with the options of its agent, got ${agentSettings.length}`,
@@ -735,7 +805,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       }
       if (changedAgentSettings.length > 0) {
         throw new Error(
-          `${what}: the TLS settings of the agent changed during the ping ` +
+          `${what}: the options of the agent changed during the ping ` +
             `(${changedAgentSettings.join(", ")}): later connections use them`,
         );
       }
