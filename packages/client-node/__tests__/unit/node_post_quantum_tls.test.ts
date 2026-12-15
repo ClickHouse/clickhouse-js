@@ -406,11 +406,12 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // Makes the reference ClientHello: a TLS connection with the default
   // options, from a new Node.js process that does not load the client. So a
   // client that changes the TLS defaults of its process (for example,
-  // tls.DEFAULT_ECDH_CURVE) cannot change the reference too. The reference
-  // sends TLS records of at most 512 bytes, so that the proxy must join the
-  // ClientHello from several records. The record size does not change the
-  // groups. With defaultEcdhCurve, the new process first sets
-  // tls.DEFAULT_ECDH_CURVE to it.
+  // tls.DEFAULT_ECDH_CURVE) cannot change the reference too. On Node.js, the
+  // reference sends TLS records of at most 512 bytes, so that the proxy must
+  // join the ClientHello from several records (Bun ignores
+  // setMaxSendFragment). The record size does not change the groups. With
+  // defaultEcdhCurve, the new process first sets tls.DEFAULT_ECDH_CURVE to
+  // it.
   async function runtimeDefaultHandshake(
     s: TestServer,
     defaultEcdhCurve?: string,
@@ -512,72 +513,87 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
   // - OpenSSL (Node.js) sends a key share for each group with the prefix "*".
   //   With no "*" in the list, it sends a key share for the first group
   //   (SSL_CTX_set1_groups_list(3)). OpenSSL 3.5 added the "*" prefix and
-  //   X25519MLKEM768, so these rows run only where the table says "yes".
+  //   X25519MLKEM768: the table says "yes" for exactly these releases.
   // - BoringSSL (Bun) has no "*" prefix. It sends a key share for the first
   //   group, and for the first group of the other kind (post-quantum or
-  //   classical) in the list (ssl/extensions.cc).
-  // A recorder that returns the offered groups as the key shares, only the
-  // first group or the first key share, the key shares in another order, or
-  // only the groups that the other tests name, fails here.
+  //   classical) in the list (ssl/extensions.cc). Bun 1.4.0 and later know
+  //   X25519MLKEM768.
+  // - The key shares come in the order of the groups (RFC 8446, section
+  //   4.2.8).
+  // Each case first makes a connection with another list, so that a recorder
+  // that mixes up the connections fails. A recorder that returns the offered
+  // groups as the key shares, only some of the groups or key shares, the key
+  // shares in another order, or only the groups that the other tests name,
+  // fails too.
   describe.runIf(clientHonorsEcdhCurve)("ClientHello recorder", () => {
-    const tlsLibrary = isBun ? "BoringSSL" : "OpenSSL";
-    it.each(
-      [
-        {
-          library: "OpenSSL",
-          needsHybrid: false,
-          ecdhCurve: "P-256:X25519:ffdhe2048",
-          groups: [P256, X25519, ffdhe2048],
-          keyShares: [P256],
-        },
-        {
-          library: "OpenSSL",
-          needsHybrid: true,
-          ecdhCurve: "X25519MLKEM768:*X25519:P-256",
-          groups: [X25519MLKEM768, X25519, P256],
-          keyShares: [X25519],
-        },
-        {
-          library: "OpenSSL",
-          needsHybrid: true,
-          ecdhCurve: "*X25519:*P-256",
-          groups: [X25519, P256],
-          keyShares: [X25519, P256],
-        },
-        {
-          library: "BoringSSL",
-          needsHybrid: false,
-          ecdhCurve: "P-256:X25519:P-384",
-          groups: [P256, X25519, P384],
-          keyShares: [P256],
-        },
-        {
-          library: "BoringSSL",
-          needsHybrid: true,
-          ecdhCurve: "X25519:P-256:X25519MLKEM768",
-          groups: [X25519, P256, X25519MLKEM768],
-          keyShares: [X25519, X25519MLKEM768],
-        },
-        {
-          library: "BoringSSL",
-          needsHybrid: true,
-          ecdhCurve: "X25519MLKEM768:P-256:X25519",
-          groups: [X25519MLKEM768, P256, X25519],
-          keyShares: [X25519MLKEM768, P256],
-        },
-      ].filter(
-        ({ library, needsHybrid }) =>
-          library === tlsLibrary &&
-          (!needsHybrid || hybridSupport.supported !== false),
-      ),
-    )(
-      "should record the groups and key shares of a ClientHello ($library, ecdhCurve $ecdhCurve)",
-      async ({ ecdhCurve, groups, keyShares }) => {
-        const s = await startServer("X25519");
-        expect(await tlsHandshake(s, { ecdhCurve })).toBeUndefined();
-        expect(s.clientHellos).toEqual([{ groups, keyShares }]);
+    const openSsl35 = !isBun && hybridSupport.supported !== false;
+    const cases = [
+      {
+        library: "OpenSSL",
+        runs: !isBun,
+        ecdhCurve: "P-256:X25519:ffdhe2048",
+        groups: [P256, X25519, ffdhe2048],
+        keyShares: [P256],
       },
-    );
+      {
+        library: "OpenSSL 3.5",
+        runs: openSsl35,
+        ecdhCurve: "X25519MLKEM768:*X25519:P-256",
+        groups: [X25519MLKEM768, X25519, P256],
+        keyShares: [X25519],
+      },
+      {
+        library: "OpenSSL 3.5",
+        runs: openSsl35,
+        ecdhCurve: "*X25519:*P-256",
+        groups: [X25519, P256],
+        keyShares: [X25519, P256],
+      },
+      {
+        library: "OpenSSL 3.5",
+        runs: openSsl35,
+        ecdhCurve: "*X25519:*P-256:*P-384:ffdhe2048",
+        groups: [X25519, P256, P384, ffdhe2048],
+        keyShares: [X25519, P256, P384],
+      },
+      {
+        library: "BoringSSL",
+        runs: isBun,
+        ecdhCurve: "P-256:X25519:P-384",
+        groups: [P256, X25519, P384],
+        keyShares: [P256],
+      },
+      {
+        library: "BoringSSL",
+        runs: isBun,
+        ecdhCurve: "X25519:P-256:X25519MLKEM768:P-384",
+        groups: [X25519, P256, X25519MLKEM768, P384],
+        keyShares: [X25519, X25519MLKEM768],
+      },
+      {
+        library: "BoringSSL",
+        runs: isBun,
+        ecdhCurve: "X25519MLKEM768:P-256:X25519",
+        groups: [X25519MLKEM768, P256, X25519],
+        keyShares: [X25519MLKEM768, P256],
+      },
+    ];
+    for (const { library, runs, ecdhCurve, groups, keyShares } of cases) {
+      it.runIf(runs)(
+        `should record the groups and key shares of a ClientHello (${library}, ecdhCurve ${ecdhCurve})`,
+        async () => {
+          const s = await startServer("X25519");
+          expect(
+            await tlsHandshake(s, { ecdhCurve: "X25519" }),
+          ).toBeUndefined();
+          expect(await tlsHandshake(s, { ecdhCurve })).toBeUndefined();
+          expect(s.clientHellos).toEqual([
+            { groups: [X25519], keyShares: [X25519] },
+            { groups, keyShares },
+          ]);
+        },
+      );
+    }
   });
 
   // The tests of X25519MLKEM768 below need a test server with that group,
