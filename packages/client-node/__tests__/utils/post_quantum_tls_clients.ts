@@ -4,6 +4,7 @@ import Tls from "node:tls";
 import {
   createClient,
   type ClickHouseClient,
+  type ClickHouseClientConfigOptions,
   type PingResult,
 } from "../../src";
 import { sleep } from "./sleep";
@@ -24,31 +25,41 @@ export const key = fs.readFileSync(`${certsPath}/localhost.key`);
 // The ways to give the client the TLS settings: the tls option (basic and
 // mutual TLS), a custom HTTPS agent with no ecdhCurve option, and an https://
 // URL with no tls option. The test server does not ask for the client
-// certificate of mutual TLS. With no tls option, the client does not trust
-// the test certificate.
+// certificate of mutual TLS. With no tls option, the client trusts the test
+// certificate only where its process does (for example, with
+// NODE_EXTRA_CA_CERTS). options are other options of the client, for
+// example a short request_timeout.
+type Options = Pick<ClickHouseClientConfigOptions, "request_timeout">;
 export const connections = {
-  "tls option": (url: string): ClickHouseClient =>
-    createClient({ url, tls: { ca_cert: cert } }),
-  "mutual tls option": (url: string): ClickHouseClient =>
-    createClient({ url, tls: { ca_cert: cert, cert, key } }),
-  "custom http_agent": (url: string): ClickHouseClient =>
+  "tls option": (url: string, options: Options = {}): ClickHouseClient =>
+    createClient({ ...options, url, tls: { ca_cert: cert } }),
+  "mutual tls option": (url: string, options: Options = {}): ClickHouseClient =>
+    createClient({ ...options, url, tls: { ca_cert: cert, cert, key } }),
+  "custom http_agent": (url: string, options: Options = {}): ClickHouseClient =>
     createClient({
+      ...options,
       url,
       http_agent: new Https.Agent({ ca: cert, keepAlive: true }),
     }),
-  "https:// URL and no tls option": (url: string): ClickHouseClient =>
-    createClient({ url }),
+  "https:// URL and no tls option": (
+    url: string,
+    options: Options = {},
+  ): ClickHouseClient => createClient({ ...options, url }),
 };
 export type Connection = keyof typeof connections;
 
 // A client can make another connection after a ping ends, for example a
-// request in the background. So the tests wait this long after each ping
+// request in the background. So the tests wait this long after the pings
 // before they count the connections.
 const lateConnectionWindowMs = 250;
 
+export async function waitForLateConnections(): Promise<void> {
+  await sleep(lateConnectionWindowMs);
+}
+
 export async function pingAndWait(c: ClickHouseClient): Promise<PingResult> {
   const result = await c.ping();
-  await sleep(lateConnectionWindowMs);
+  await waitForLateConnections();
   return result;
 }
 
@@ -72,9 +83,11 @@ function reportOf(result: PingResult): PingReport {
 
 export interface ClientProcessReport {
   pings: PingReport[];
-  failures: PingReport[];
-  // tls.DEFAULT_ECDH_CURVE after all clients closed.
+  // The pings of the clients of otherUrls.
+  others: PingReport[];
+  // tls.DEFAULT_ECDH_CURVE and tls.DEFAULT_CIPHERS after all clients closed.
   defaultAfterClose: string;
+  ciphersAfterClose: string;
 }
 
 // Runs in the new runtime process of the test "with a default that is set
@@ -83,10 +96,12 @@ export interface ClientProcessReport {
 // 1. A first client pings.
 // 2. The default changes back to stockDefault, the value before the first
 //    default, and the first client pings.
-// 3. For each URL of failureUrls, a new client pings, with the stock default.
+// 3. For each URL of otherUrls, a new client pings, with the stock default.
+//    The clients of otherUrls have a request timeout of 1 s, which ends a
+//    stalled handshake.
 // 4. A second client is created. The default changes to lastDefault, and the
 //    first client, the second client and a new third client ping. For each
-//    URL of failureUrls, a new client pings again, with the last default.
+//    URL of otherUrls, a new client pings again, with the last default.
 // 5. The default changes back to stockDefault, loadAgain() loads a new
 //    instance of this module and the client, and a client of that instance
 //    pings: a client that keeps a fixed copy of the groups when it loads with
@@ -102,42 +117,56 @@ export async function pingWhileTheDefaultChanges(
   url: string,
   stockDefault: string,
   lastDefault: string,
-  failureUrls: string[],
+  otherUrls: string[],
   loadAgain: () => Promise<{ connections: typeof connections }>,
 ): Promise<ClientProcessReport> {
   const clients: ClickHouseClient[] = [];
-  const create = (u: string, from = connections): ClickHouseClient => {
-    const c = from[connection](u);
+  const create = (
+    u: string,
+    from = connections,
+    options: Options = {},
+  ): ClickHouseClient => {
+    const c = from[connection](u, options);
     clients.push(c);
     return c;
   };
+  const otherOptions = { request_timeout: 1_000 };
   const pings: PingReport[] = [];
-  const failures: PingReport[] = [];
+  const others: PingReport[] = [];
   try {
     const first = create(url);
     pings.push(reportOf(await first.ping()));
     Tls.DEFAULT_ECDH_CURVE = stockDefault;
     pings.push(reportOf(await first.ping()));
-    for (const failureUrl of failureUrls) {
-      failures.push(reportOf(await create(failureUrl).ping()));
+    for (const otherUrl of otherUrls) {
+      others.push(
+        reportOf(await create(otherUrl, connections, otherOptions).ping()),
+      );
     }
     const second = create(url);
     Tls.DEFAULT_ECDH_CURVE = lastDefault;
     pings.push(reportOf(await first.ping()));
     pings.push(reportOf(await second.ping()));
     pings.push(reportOf(await create(url).ping()));
-    for (const failureUrl of failureUrls) {
-      failures.push(reportOf(await create(failureUrl).ping()));
+    for (const otherUrl of otherUrls) {
+      others.push(
+        reportOf(await create(otherUrl, connections, otherOptions).ping()),
+      );
     }
     Tls.DEFAULT_ECDH_CURVE = stockDefault;
     const again = await loadAgain();
     pings.push(reportOf(await create(url, again.connections).ping()));
     Tls.DEFAULT_ECDH_CURVE = lastDefault;
-    await sleep(lateConnectionWindowMs);
+    await waitForLateConnections();
   } finally {
     for (const c of clients) {
       await c.close();
     }
   }
-  return { pings, failures, defaultAfterClose: Tls.DEFAULT_ECDH_CURVE };
+  return {
+    pings,
+    others,
+    defaultAfterClose: Tls.DEFAULT_ECDH_CURVE,
+    ciphersAfterClose: Tls.DEFAULT_CIPHERS,
+  };
 }
