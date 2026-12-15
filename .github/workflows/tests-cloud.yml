@@ -141,6 +141,9 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           log="$RUNNER_TEMP/tls-key-exchange.log"
+          results="$RUNNER_TEMP/tls-key-exchange.json"
+          cloud_test='should complete a hybrid TLS 1.3 handshake with the default TLS settings'
+          table_test='should offer X25519MLKEM768 by default only where the table says so'
           markers=0
           lines=""
           if [ -f "$log" ]; then
@@ -148,7 +151,7 @@ jobs:
             # Vitest colors its output. Every "PQ-TLS protocol=" must start
             # such a record.
             markers=$(grep -a -o 'PQ-TLS protocol=' "$log" | wc -l)
-            lines=$(grep -a -o -E 'PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+(-[^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1' "$log" || true)
+            lines=$(grep -a -o -E 'PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+([-+][^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1' "$log" || true)
           fi
           hybrid='X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024'
           count=$(printf '%s' "$lines" | grep -c . || true)
@@ -158,10 +161,7 @@ jobs:
             # The records are good. Both tests must also have passed in the
             # results of the test run: a test that skips after it logged its
             # records does not fail the run.
-            results="$RUNNER_TEMP/tls-key-exchange.json"
-            for title in \
-              'should complete a hybrid TLS 1.3 handshake with the default TLS settings' \
-              'should offer X25519MLKEM768 by default only where the table says so'; do
+            for title in "$cloud_test" "$table_test"; do
               passed=$(jq --arg title "$title" '[.testResults[].assertionResults[] | select(.title == $title)] | if length == 1 and .[0].status == "passed" then 1 else 0 end' "$results" 2>/dev/null || echo 0)
               if [ "$passed" != 1 ]; then
                 echo "::error::The results of the TLS key exchange test run have no passed result of the test \"$title\" (it failed, was skipped, renamed or filtered out, or the run wrote no results)."
@@ -179,8 +179,10 @@ jobs:
             echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
           elif [ -f "$log" ] && grep -a -q 'cannot place' "$log"; then
             echo "::error::The table of the test cannot place the Node.js runtime of this job: update the table of the test."
-          elif [ "$(jq '[.testResults[].assertionResults[] | select(.title == "should offer X25519MLKEM768 by default only where the table says so" and .status == "failed")] | length' "$RUNNER_TEMP/tls-key-exchange.json" 2>/dev/null || echo 0)" != 0 ]; then
-            echo "::error::The table test of the TLS key exchange test failed: the default TLS groups of the Node.js runtime of this job do not match the table of the test (see the error of the table test)."
+          elif [ -s "$results" ] && jq -e --arg title "$table_test" 'any(.testResults[]?.assertionResults[]?; .title == $title and .status == "failed" and any(.failureMessages[]?; contains("update the table")))' "$results" >/dev/null 2>&1; then
+            echo "::error::The table test of the TLS key exchange test failed: the default TLS groups of the Node.js runtime of this job do not match the table of the test."
+          elif [ -s "$results" ] && jq -e --arg title "$table_test" 'any(.testResults[]?.assertionResults[]?; .title == $title and .status == "failed")' "$results" >/dev/null 2>&1; then
+            echo "::error::The table test of the TLS key exchange test failed (see its error), and the test logged $markers PQ-TLS records, $count of them in the expected form ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group)."
           else
             echo "::error::The TLS key exchange test logged $markers PQ-TLS records, $count of them in the expected form ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group). Expected 1 or 2 records, all in the expected form, TLS 1.3 with a hybrid or unknown group, at least 1 with a hybrid group."
           fi
