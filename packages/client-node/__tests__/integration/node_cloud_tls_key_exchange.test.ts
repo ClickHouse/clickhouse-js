@@ -42,8 +42,17 @@ const strict = process.env["CH_EXPECT_HYBRID_KEX"] === "1";
 // TLS 1.2 or classical handshake: the checked tests do not retry.
 const NoRetry = { retry: 0 };
 
-// The longest wake-up, below the hook timeout of 5 minutes.
-const WakeUpPeriodMs = 240_000;
+// The Cloud job stops after 5 minutes, and its steps before the tests take
+// up to about 1 minute: the wake-up stops after 2 minutes.
+const WakeUpPeriodMs = 120_000;
+
+// TLS, certificate and DNS errors do not go away when the service wakes up.
+function isPermanentError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code ?? "";
+  return /^(EPROTO|ENOTFOUND|ERR_TLS_|ERR_SSL_|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_)/.test(
+    code,
+  );
+}
 
 // Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
 // check also gives "no" on Bun.
@@ -141,8 +150,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // The service can be idle. Wake it up with a client whose connections
     // the test does not check, so that each test pings only once. A ping
     // that fails quickly (for example, a 503 while the service starts) is
-    // tried again 1 s later, until the wake-up period ends (in the hook
-    // timeout of 5 minutes).
+    // tried again 1 s later, until the wake-up period ends. A TLS,
+    // certificate or DNS error stops the wake-up at once. Each failed ping
+    // is printed, so that the log has the reason also when the job stops.
     beforeAll(async () => {
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
@@ -150,12 +160,20 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       try {
         const deadline = Date.now() + WakeUpPeriodMs;
         let lastError: unknown;
+        let attempt = 0;
         do {
           const result = await wakeUpClient.ping();
           if (result.success) {
             return;
           }
           lastError = result.error;
+          attempt++;
+          console.warn(
+            `Wake-up ping ${attempt} failed: ${describeError(lastError)}`,
+          );
+          if (isPermanentError(lastError)) {
+            break;
+          }
           await sleep(1_000);
         } while (Date.now() < deadline);
         throw new Error(
