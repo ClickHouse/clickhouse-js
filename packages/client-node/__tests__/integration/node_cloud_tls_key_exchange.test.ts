@@ -37,12 +37,14 @@ import { TestEnv, isOnEnv } from "@test/utils/test_env";
 //   PQ-TLS protocol=https tls=<version> group=<group> hybrid_support=<yes|no:<reason>>
 //     stack=<Node.js and OpenSSL versions> cloud=<provider>/<region> strict=1
 // getEphemeralKeyInfo() gives the group. For a hybrid group, Node.js 24.19.0
-// and later 24 releases, and 26.15.0, give its name (type TLSGroup). Node.js
-// 22, 24 before 24.19.0, and 26.0.0 give an empty object. All of them name the
-// ECDH groups (X25519 and the NIST curves); for an FFDHE group they give only
-// the type DH and the size. When there is no name, the line shows
-// group=unknown, and the test makes one more connection that offers only the
-// hybrid group (a classical service refuses it).
+// and later 24 releases, and 26.5.0 and later, give its name (type TLSGroup).
+// The other releases with hybrid support (22.20.0 and later 22 releases, 24
+// before 24.19.0, 26 before 26.5.0) give an empty object. All releases name
+// the ECDH groups (X25519 and the NIST curves); for an FFDHE group they give
+// only the type DH and the size. On a release with hybrid support that gives
+// no name, the line shows group=unknown, and the test makes one more
+// connection that offers only the hybrid group (a classical service refuses
+// it).
 // The messages of this test never show a host name, the credentials or the
 // text of a server response.
 

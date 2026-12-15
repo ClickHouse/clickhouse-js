@@ -101,8 +101,8 @@ jobs:
       - name: Check the TLS key exchange test
         # The TLS key exchange test logs one TLS 1.3 handshake with a hybrid
         # group. Where Node.js gives no name for the hybrid group (Node.js 22,
-        # 24 before 24.19.0, 26.0.0), it logs group=unknown, and one more
-        # handshake of a connection that offers only the hybrid group. This
+        # 24 before 24.19.0, 26 before 26.5.0), it logs group=unknown, and one
+        # more handshake of a connection that offers only the hybrid group. This
         # step fails when the test did not run (it was renamed, skipped or
         # filtered out), logged another count (a handshake was tried again), a
         # handshake that is not TLS 1.3 or not hybrid, or hybrid_support=no
@@ -125,8 +125,12 @@ jobs:
             exit 0
           fi
           support=$(printf '%s' "$lines" | grep -o 'hybrid_support=no[^ ]*' | head -n 1 || true)
-          if [ -n "$support" ]; then
-            echo "::error::The test gives no hybrid post-quantum TLS support to the Node.js release of this job ($support): the Cloud job needs a release that offers X25519MLKEM768. If the test failed with 'update the table', the table of the test is wrong."
+          if [ -n "$support" ] && grep -q 'update the table' "$log"; then
+            echo "::error::The table of the test gives no hybrid post-quantum TLS support to the Node.js release of this job ($support), but the runtime offers X25519MLKEM768: update the table of the test."
+          elif [ -n "$support" ] && [ "${support#*system-OpenSSL}" != "$support" ]; then
+            echo "::error::The Node.js build of this job links a system OpenSSL before 3.5 ($support): the Cloud job needs OpenSSL 3.5 or later."
+          elif [ -n "$support" ]; then
+            echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
           else
             echo "::error::The TLS key exchange test logged $count TLS handshakes ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group). Expected 1 or 2, all TLS 1.3 with a hybrid or unknown group, at least 1 with a hybrid group."
           fi
