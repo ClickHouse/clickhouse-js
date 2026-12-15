@@ -145,6 +145,12 @@ jobs:
         env:
           NODE_LINE: ${{ matrix.node }}
         run: |
+          case "$NODE_LINE" in
+            '' | *[!0-9]*)
+              echo "::error::matrix.node must be the major version of a Node.js release line (such as 24), not \"$NODE_LINE\": the check of the table row uses it."
+              exit 1
+              ;;
+          esac
           log="$RUNNER_TEMP/tls-key-exchange.log"
           results="$RUNNER_TEMP/tls-key-exchange.json"
           cloud_test='should complete a hybrid TLS 1.3 handshake with the default TLS settings'
@@ -174,15 +180,15 @@ jobs:
               fi
             done
             # The table test logs the row of its table that it checked: it must
-            # be the row of the Node.js release line of this job, and each
+            # be the entry of the Node.js release line of this job, and each
             # handshake record must have a release of this line.
             table_markers=$(grep -a -o 'PQ-TLS-TABLE ' "$log" | wc -l)
-            table=$(grep -a -o -E 'PQ-TLS-TABLE runtime=Node\.js line=[0-9]+ version=[^ ]+ openssl=[^ ]+ hybrid_support=[^ ]+ checked' "$log" || true)
-            row="PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE version=$NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? openssl=[^ ]+ hybrid_support=yes checked"
+            table=$(grep -a -o -E 'PQ-TLS-TABLE runtime=Node\.js line=[0-9]+ since=[^ ]+ version=[^ ]+ openssl=[^ ]+ hybrid_support=[^ ]+ checked' "$log" || true)
+            row="PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=$NODE_LINE\.[0-9]+\.[0-9]+ version=$NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? openssl=[^ ]+ hybrid_support=yes checked"
             if [ "$table_markers" -ne 1 ] || ! printf '%s\n' "$table" | grep -q -x -E "$row" || printf '%s\n' "$lines" | grep -q -v -E " stack=Node\.js $NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? OpenSSL "; then
               rows=$(printf '%s' "$table" | sed 's/^PQ-TLS-TABLE //' | tr '\n' ';')
               stacks=$(printf '%s\n' "$lines" | grep -o 'stack=Node\.js [^ ]*' | sed 's/^stack=//' | sort -u | tr '\n' ';')
-              echo "::error::This job selects Node.js $NODE_LINE. The TLS key exchange test must log the table row of Node.js $NODE_LINE with hybrid_support=yes once, and handshakes of Node.js $NODE_LINE only. It logged $table_markers table rows (${rows:-none}) and handshakes of ${stacks:-none}."
+              echo "::error::This job selects Node.js $NODE_LINE. The TLS key exchange test must log, once, the table row of Node.js $NODE_LINE with its entry and hybrid_support=yes, and handshakes of Node.js $NODE_LINE only. It logged $table_markers table rows (${rows:-none in the expected form}) and handshakes of ${stacks:-none}."
               exit 1
             fi
             exit 0

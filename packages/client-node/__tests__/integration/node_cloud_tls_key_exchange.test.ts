@@ -291,7 +291,7 @@ const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
 // stalled handshake fails a ping after about twice this time, so that the
 // test fails in the Cloud job, not after it stops (with group=unknown, the
-// test makes two checked pings).
+// test makes two checked pings, and each waits LateConnectionWindowMs more).
 const CheckTimeoutMs = 20_000;
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
@@ -402,12 +402,17 @@ describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
         `but the table of this test gives hybrid_support=${expected}: ` +
         `update the table (and the README)`,
     ).toBe(expected === "yes");
-    // The row of the table that this test checked. The check step of the
-    // Cloud job requires the row of the Node.js release line that the job
-    // selects: a setup change that installs another release would else
-    // check another row.
+    // The row of the table that this test checked: the release line and its
+    // entry (since=none for a line that is not in the table). The check
+    // step of the Cloud job requires the entry of the Node.js release line
+    // that the job selects: a setup change that installs another release
+    // would else check another row.
+    const line = parseVersion(process.versions.node)![0];
+    const since = process.config.variables.node_shared_openssl
+      ? "system-OpenSSL-3.5.0"
+      : (HybridSince.get(line) ?? "none");
     console.log(
-      `PQ-TLS-TABLE runtime=Node.js line=${parseVersion(process.versions.node)![0]}` +
+      `PQ-TLS-TABLE runtime=Node.js line=${line} since=${since}` +
         ` version=${process.versions.node} openssl=${process.versions.openssl}` +
         ` hybrid_support=${expected} checked`,
     );
