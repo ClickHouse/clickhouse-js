@@ -104,18 +104,31 @@ jobs:
           npm run test:node:integration:cloud 2>&1 | tee "$RUNNER_TEMP/integration-tests-cloud.log"
 
       - name: Check the TLS key exchange test
-        # The TLS key exchange test must log its handshake. When the test did
-        # not run (renamed, skipped, filtered out), this step gives a warning,
+        # The TLS key exchange test logs one TLS 1.3 handshake, and one more in
+        # strict mode (the extra connection; not on a runtime with no hybrid
+        # support). Another count (the test did not run, was renamed, skipped
+        # or filtered out, or a handshake was tried again) gives a warning,
         # and fails in strict mode.
         if: ${{ !cancelled() }}
         env:
           CH_EXPECT_HYBRID_KEX: ${{ vars.CH_EXPECT_HYBRID_KEX }}
         run: |
-          # Not anchored: Vitest puts color codes before the line.
-          if grep -q 'PQ-TLS protocol=https tls=TLS' "$RUNNER_TEMP/integration-tests-cloud.log"; then
+          log="$RUNNER_TEMP/integration-tests-cloud.log"
+          lines=""
+          if [ -f "$log" ]; then
+            # Not anchored, and ends at a control character: Vitest colors its output.
+            lines=$(grep -o 'PQ-TLS protocol=https tls=[^[:cntrl:]]*' "$log" || true)
+          fi
+          count=$(printf '%s' "$lines" | grep -c . || true)
+          tls13=$(printf '%s' "$lines" | grep -c ' tls=TLSv1.3 ' || true)
+          expected=1
+          if [ "$CH_EXPECT_HYBRID_KEX" = 1 ] && ! printf '%s' "$lines" | grep -q 'hybrid_support=no'; then
+            expected=2
+          fi
+          if [ "$count" -eq "$expected" ] && [ "$tls13" -eq "$expected" ]; then
             exit 0
           fi
-          echo "::warning::The TLS key exchange test logged no TLS handshake."
+          echo "::warning::The TLS key exchange test logged $count TLS handshakes ($tls13 with TLS 1.3), expected $expected."
           if [ "$CH_EXPECT_HYBRID_KEX" = 1 ]; then
             exit 1
           fi

@@ -30,10 +30,13 @@ import { TestEnv, isOnEnv } from "@test/utils/test_env";
 // group: a classical Cloud endpoint selects X25519 with no HelloRetryRequest.
 // Node.js does not show a HelloRetryRequest, so the test cannot tell a group
 // that the server asked for from a group that the client sent. Thus the test
-// passes only the hybrid groups and the classical groups of the default key
-// shares, also when strict mode is off. It reads these key shares at run
-// time, from the ClientHello of tls.connect() with the default settings to a
-// local listener: a release of Node.js can change them.
+// passes only the hybrid groups, the classical groups of the default key
+// shares, and X25519 when the default groups have it (a classical Cloud
+// endpoint asks for it in a HelloRetryRequest when the client sends no
+// X25519 key share), also when strict mode is off. It reads the default key
+// shares and groups at run time, from the ClientHello of tls.connect() with
+// the default settings to a local listener: a release of Node.js can change
+// them.
 //
 // Each connection logs one line, with the same keys in each ClickHouse client:
 //   PQ-TLS protocol=https tls=<version> group=<group> hybrid_support=<yes|no:<reason>>
@@ -49,6 +52,8 @@ import { TestEnv, isOnEnv } from "@test/utils/test_env";
 const HybridGroup = "X25519MLKEM768";
 // The hybrid ML-KEM groups of OpenSSL 3.5.
 const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
+// The classical group of Cloud.
+const CloudClassicalGroup = "X25519";
 
 // The names that getEphemeralKeyInfo() gives to the TLS group code points.
 const GroupNames = new Map<number, string>([
@@ -141,9 +146,10 @@ async function captureClientHello(
   listener.listen(0, "127.0.0.1");
   await once(listener, "listening");
   let socket: Tls.TLSSocket | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const hello = new Promise<Buffer>((resolve, reject) => {
-      const timer = setTimeout(
+      timer = setTimeout(
         () => reject(new Error("no ClientHello in 5 s")),
         5_000,
       );
@@ -175,6 +181,7 @@ async function captureClientHello(
     socket.on("error", () => {});
     return await hello;
   } finally {
+    clearTimeout(timer);
     socket?.destroy();
     listener.close();
   }
@@ -314,6 +321,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
   () => {
     let host: string;
     let password: string;
+    // The groups that the default-settings test accepts (see above).
+    let acceptedGroups: string[];
     // The key share groups of tls.connect() with the default settings.
     let defaultKeyShares: string[];
     let client: ClickHouseClient | undefined;
@@ -349,9 +358,14 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       if (!["", "0", "1"].includes(strictValue)) {
         throw new Error("CH_EXPECT_HYBRID_KEX must be empty, 0 or 1");
       }
-      defaultKeyShares = (await readClientHello({})).keyShares;
+      const defaultHello = await readClientHello({});
+      defaultKeyShares = defaultHello.keyShares;
       if (defaultKeyShares.length === 0) {
         throw new Error("tls.connect() sent no key share");
+      }
+      acceptedGroups = [...HybridGroups, ...defaultKeyShares, "unknown"];
+      if (defaultHello.groups.includes(CloudClassicalGroup)) {
+        acceptedGroups.push(CloudClassicalGroup);
       }
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
@@ -510,7 +524,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         expect(handshake.protocol).toEqual("TLSv1.3");
         // Node.js 22 gives no name for a hybrid group: "unknown".
         expect(
-          [...HybridGroups, ...defaultKeyShares, "unknown"],
+          acceptedGroups,
           `the handshake used ${handshake.group}; with the default settings, ` +
             `tls.connect() sends key shares for ${defaultKeyShares.join(", ")}`,
         ).toContain(handshake.group);
@@ -596,6 +610,8 @@ describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
     ]);
     expect(parseClientHello(split)).toEqual(parseClientHello(data));
     expect(parseClientHello(split)?.keyShares.length).toBeGreaterThan(0);
+    // The first record only, then all but the last byte.
+    expect(parseClientHello(split.subarray(0, 5 + half))).toBe(undefined);
     expect(parseClientHello(split.subarray(0, split.length - 1))).toBe(
       undefined,
     );
