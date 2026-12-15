@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, beforeEach } from "vitest";
 import ChildProcess from "node:child_process";
 import { once } from "node:events";
 import * as fs from "node:fs";
@@ -26,11 +26,28 @@ const X25519MLKEM768 = 0x11ec;
 const SecP384r1MLKEM1024 = 0x11ed;
 const hybridGroups = [SecP256r1MLKEM768, X25519MLKEM768, SecP384r1MLKEM1024];
 
-const bunVersion = process.versions.bun;
+type Versions = Record<string, string | undefined>;
+const versions: Versions = process.versions;
+const bunVersion = versions["bun"];
 const isBun = bunVersion !== undefined;
 
-function versionAtLeast(version: string, minimum: number[]): boolean {
-  const parts = version.split(".").map((part) => parseInt(part, 10) || 0);
+// The version texts that the table can place: "major.minor.patch". OpenSSL
+// can also have the suffix "+quic" (the quictls builds of Node.js 22 before
+// 22.15).
+const bunVersionText = /^(\d+)\.(\d+)\.(\d+)$/;
+const opensslVersionText = /^(\d+)\.(\d+)\.(\d+)(?:\+quic)?$/;
+
+// Returns undefined for a version text that does not match the pattern.
+function versionAtLeast(
+  version: string,
+  pattern: RegExp,
+  minimum: number[],
+): boolean | undefined {
+  const match = pattern.exec(version);
+  if (match === null) {
+    return undefined;
+  }
+  const parts = match.slice(1, 4).map(Number);
   for (const [i, min] of minimum.entries()) {
     const part = parts[i] ?? 0;
     if (part !== min) {
@@ -50,27 +67,53 @@ function versionAtLeast(version: string, minimum: number[]): boolean {
 //   (Node.js 22.20+, 24.5+ and 26).
 // - Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0. Bun
 //   1.4.1 is the first release that offers X25519MLKEM768 by default.
-function hybridSupportOfRuntime(): { runtime: string; supported: boolean } {
-  if (bunVersion !== undefined) {
+// `supported` is undefined for a runtime that the table cannot place: another
+// runtime, or a version text that is not "major.minor.patch" (for example,
+// "dev", an empty text, or a pre-release such as "3.6.0-dev"). Then every
+// test fails with a message to update the table. "No" is not a safe guess:
+// on a "no" runtime, the tests of X25519MLKEM768 do not run, so a runtime
+// with the hybrid groups turned off would pass.
+function hybridSupportOfRuntime(v: Versions): {
+  runtime: string;
+  supported: boolean | undefined;
+} {
+  const bun = v["bun"];
+  if (bun !== undefined) {
     return {
-      runtime: `Bun ${bunVersion}`,
-      supported: versionAtLeast(bunVersion, [1, 4, 1]),
+      runtime: `Bun "${bun}"`,
+      supported: versionAtLeast(bun, bunVersionText, [1, 4, 1]),
     };
   }
-  const openssl = process.versions.openssl ?? "";
+  // Deno and Electron also report a Node.js version, but they do not use
+  // the OpenSSL of the table.
+  const other = ["deno", "electron"].find((name) => v[name] !== undefined);
+  if (other !== undefined) {
+    return { runtime: `${other} "${v[other]}"`, supported: undefined };
+  }
+  const node = v["node"];
+  if (node === undefined) {
+    return {
+      runtime: "a runtime with no Node.js version",
+      supported: undefined,
+    };
+  }
+  const openssl = v["openssl"] ?? "";
   return {
-    runtime: `Node.js ${process.version} with OpenSSL ${openssl}`,
-    supported: versionAtLeast(openssl, [3, 5]),
+    runtime: `Node.js ${node} with OpenSSL "${openssl}"`,
+    supported: versionAtLeast(openssl, opensslVersionText, [3, 5]),
   };
 }
-const hybridSupport = hybridSupportOfRuntime();
+const hybridSupport = hybridSupportOfRuntime(versions);
 
 // The tests of X25519MLKEM768 need a test server that accepts only the
 // groups of its ecdhCurve option. Bun's https server ignores this option
-// before Bun 1.4.4.
+// before Bun 1.4.4. The tests run on a runtime that the table cannot place,
+// so that they fail there.
 const serverHonorsEcdhCurve =
-  bunVersion === undefined || versionAtLeast(bunVersion, [1, 4, 4]);
-const runHybridTests = hybridSupport.supported && serverHonorsEcdhCurve;
+  bunVersion === undefined ||
+  versionAtLeast(bunVersion, bunVersionText, [1, 4, 4]) !== false;
+const runHybridTests =
+  hybridSupport.supported !== false && serverHonorsEcdhCurve;
 
 // Bun's https server emits no tlsClientError event, so the tests check the
 // reason of a refused handshake only on Node.js. On Bun, the recorded
@@ -198,6 +241,15 @@ async function closeServer(s: Net.Server): Promise<void> {
 describe("[Node.js] TLS 1.3 key exchange", () => {
   let server: TestServer | undefined;
   let client: ClickHouseClient | undefined;
+
+  beforeEach(() => {
+    if (hybridSupport.supported === undefined) {
+      throw new Error(
+        `The table in hybridSupportOfRuntime() cannot place ` +
+          `${hybridSupport.runtime}. Update the table.`,
+      );
+    }
+  });
 
   afterEach(async () => {
     const c = client;
@@ -389,6 +441,30 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
 
   const hex = (codes: number[]): string =>
     codes.map((code) => `0x${code.toString(16).padStart(4, "0")}`).join(", ");
+
+  // The placements of the table, with no TLS, so that every runtime checks
+  // them: a version text that is not "major.minor.patch", and another
+  // runtime, give undefined, never "no".
+  it.each([
+    [{ node: "22.24.0", openssl: "3.5.10" }, true],
+    [{ node: "22.19.0", openssl: "3.5.0" }, true],
+    [{ node: "22.24.0", openssl: "3.4.8" }, false],
+    [{ node: "22.19.0", openssl: "3.0.17" }, false],
+    [{ node: "22.13.0", openssl: "3.0.15+quic" }, false],
+    [{ node: "22.24.0", openssl: "3.6.0-dev" }, undefined],
+    [{ node: "22.24.0", openssl: "3.5" }, undefined],
+    [{ node: "22.24.0", openssl: "" }, undefined],
+    [{ node: "22.24.0" }, undefined],
+    [{ node: "24.3.0", openssl: "1.1.0", bun: "1.4.1" }, true],
+    [{ node: "24.3.0", openssl: "1.1.0", bun: "1.4.0" }, false],
+    [{ node: "24.3.0", openssl: "1.1.0", bun: "1.4.6-canary.1" }, undefined],
+    [{ node: "24.3.0", openssl: "1.1.0", bun: "" }, undefined],
+    [{ node: "24.2.0", openssl: "3.5.0", deno: "2.5.0" }, undefined],
+    [{ node: "24.2.0", openssl: "3.5.0", electron: "39.0.0" }, undefined],
+    [{ openssl: "3.5.0" }, undefined],
+  ])("should place %j in the table of hybrid support as %s", (v, supported) => {
+    expect(hybridSupportOfRuntime(v).supported).toBe(supported);
+  });
 
   // The tests of X25519MLKEM768 below need a test server with that group,
   // which a runtime without it cannot make. So the table is checked against
