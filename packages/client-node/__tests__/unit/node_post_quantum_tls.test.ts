@@ -409,7 +409,8 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
         `${hybridSupport.supported ? "offers" : "does not offer"} X25519MLKEM768 ` +
         `by default, but its default ClientHello offers the groups ` +
         `[${hex(hello.groups)}] with key shares for [${hex(hello.keyShares)}]. ` +
-        `Update the table.`,
+        `Update the table, or check the TLS configuration of the runtime ` +
+        `(for example, an OpenSSL config file that changes the default groups).`,
     ).toEqual(
       hybridSupport.supported
         ? {
