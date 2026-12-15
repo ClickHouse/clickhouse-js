@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
+import * as ChildProcess from "node:child_process";
 import * as DiagnosticsChannel from "node:diagnostics_channel";
 import { once } from "node:events";
 import * as Fs from "node:fs";
@@ -456,63 +457,162 @@ function processTlsSettings(): Record<string, unknown> {
   };
 }
 
-// Whether a value is a plain object, such as an element { pem, passphrase }
-// of the key option.
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) {
-    return false;
+// The settings of processTlsSettings() in a new Node.js process with the
+// options and the environment of this process: the values that this process
+// had when it started. The code of the modules that this file loads (the
+// client, the test setup) runs before this file, so the values that this
+// process has when the test starts are no reference.
+function newProcessTlsSettings(): Record<string, unknown> {
+  const names = Object.keys(processTlsSettings());
+  const script =
+    `const tls = require("node:tls");` +
+    `process.stdout.write(JSON.stringify(Object.fromEntries(` +
+    `${JSON.stringify(names)}.map((name) => [name, tls[name]]))));`;
+  let output: string;
+  try {
+    output = ChildProcess.execFileSync(
+      process.execPath,
+      [...process.execArgv, "-e", script],
+      {
+        encoding: "utf8",
+        timeout: 10_000,
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+  } catch (error) {
+    throw new Error(
+      `Cannot read the TLS settings of a new Node.js process: ${describeError(error)}`,
+    );
   }
-  const prototype: unknown = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
+  const parsed: unknown = JSON.parse(output);
+  const settings: Record<string, unknown> =
+    typeof parsed === "object" && parsed !== null ? { ...parsed } : {};
+  if (!names.every((name) => typeof settings[name] === "string")) {
+    throw new Error(
+      "A new Node.js process did not give a text for each TLS setting",
+    );
+  }
+  return settings;
 }
 
-// A copy of a value that the client can change in place: an array or a
-// plain object (with a copy of each element), or the bytes of a Buffer or
-// another view of an ArrayBuffer. Other values, such as functions and other
-// objects, are kept as they are.
-function copyOf(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(copyOf);
-  }
+// The bytes of a Buffer, another view of an ArrayBuffer, or an ArrayBuffer.
+function bytesOf(value: object): Buffer | undefined {
   if (ArrayBuffer.isView(value)) {
     return Buffer.from(
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
     );
   }
-  if (isPlainObject(value)) {
-    return Object.fromEntries(
-      Object.entries(value).map(([name, item]) => [name, copyOf(item)]),
-    );
+  if (value instanceof ArrayBuffer || value instanceof SharedArrayBuffer) {
+    return Buffer.from(new Uint8Array(value));
   }
-  return value;
+  return undefined;
 }
 
-// Whether a value equals a copy that copyOf() made: an array, a plain object
-// and the bytes of a view by their contents, any other value with Object.is.
-function equalsCopy(copy: unknown, value: unknown): boolean {
-  if (Array.isArray(copy)) {
+// What an object holds, as [key, value] pairs in their order: the entries of
+// a Map, the values of a Set, the elements and the length of an array, and
+// the own enumerable fields of any other object. The bytes of a view or an
+// ArrayBuffer are read by bytesOf(), not here.
+function entriesOf(value: object): Array<[unknown, unknown]> {
+  if (bytesOf(value) !== undefined) {
+    return [];
+  }
+  if (value instanceof Map) {
+    return [...value.entries()];
+  }
+  if (value instanceof Set) {
+    return [...value.values()].map((item) => [undefined, item]);
+  }
+  const entries: Array<[unknown, unknown]> = Object.entries(value);
+  if (Array.isArray(value)) {
+    entries.push(["length", value.length]);
+  }
+  return entries;
+}
+
+// A copy of an object for equalsCopy(): the object itself, its prototype,
+// and copies of what it holds (bytesOf(), entriesOf()). The internal state of
+// other built-in or native objects (a Date, the native context of a
+// tls.SecureContext) is not read: such an object is compared by its identity
+// and by its fields.
+class ObjectCopy {
+  readonly entries: Array<[unknown, unknown]> = [];
+  readonly object: object;
+  readonly prototype: unknown;
+  readonly bytes: Buffer | undefined;
+
+  constructor(object: object) {
+    this.object = object;
+    this.prototype = Object.getPrototypeOf(object);
+    this.bytes = bytesOf(object);
+  }
+}
+
+// A copy of a value that the client can change in place: an object gives an
+// ObjectCopy, with a copy of each value that it holds. An object that the
+// copy holds already (a reference back to an object that contains it, or a
+// second reference to the same object) gives the same ObjectCopy. A
+// primitive value and a function are kept as they are.
+function copyOf(
+  value: unknown,
+  copies = new Map<object, ObjectCopy>(),
+): unknown {
+  if (typeof value !== "object" || value === null) {
+    return value;
+  }
+  const known = copies.get(value);
+  if (known !== undefined) {
+    return known;
+  }
+  const copy = new ObjectCopy(value);
+  copies.set(value, copy);
+  for (const [key, item] of entriesOf(value)) {
+    copy.entries.push([copyOf(key, copies), copyOf(item, copies)]);
+  }
+  return copy;
+}
+
+// Whether a value equals a copy that copyOf() made: an object by its
+// identity and by what it holds (its prototype, its bytes, its entries, in
+// the same way), any other value with Object.is. The contents of an object
+// that the copy holds more than once are compared where it is first met.
+function equalsCopy(
+  copy: unknown,
+  value: unknown,
+  compared = new Set<ObjectCopy>(),
+): boolean {
+  if (!(copy instanceof ObjectCopy)) {
+    return Object.is(copy, value);
+  }
+  if (copy.object !== value) {
+    return false;
+  }
+  if (compared.has(copy)) {
+    return true;
+  }
+  compared.add(copy);
+  if (Object.getPrototypeOf(value) !== copy.prototype) {
+    return false;
+  }
+  const bytes = bytesOf(value);
+  if (copy.bytes !== undefined || bytes !== undefined) {
     return (
-      Array.isArray(value) &&
-      value.length === copy.length &&
-      copy.every((item, index) => equalsCopy(item, value[index]))
+      copy.bytes !== undefined &&
+      bytes !== undefined &&
+      copy.bytes.equals(bytes)
     );
   }
-  if (Buffer.isBuffer(copy)) {
-    return (
-      ArrayBuffer.isView(value) &&
-      copy.equals(
-        new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
-      )
-    );
-  }
-  if (isPlainObject(copy)) {
-    if (!isPlainObject(value)) {
-      return false;
-    }
-    const names = new Set([...Object.keys(copy), ...Object.keys(value)]);
-    return [...names].every((name) => equalsCopy(copy[name], value[name]));
-  }
-  return Object.is(copy, value);
+  const entries = entriesOf(value);
+  return (
+    entries.length === copy.entries.length &&
+    copy.entries.every(([key, item], index) => {
+      // SAFETY: index is less than entries.length (checked above).
+      const [valueKey, valueItem] = entries[index]!;
+      return (
+        equalsCopy(key, valueKey, compared) &&
+        equalsCopy(item, valueItem, compared)
+      );
+    })
+  );
 }
 
 // Copies of the values of settings, for changedSettings().
@@ -525,8 +625,9 @@ function copyOfSettings(
 }
 
 // The names of the settings whose values differ from the copies that
-// copyOfSettings() made: a change of an array or a Buffer in place is a
-// change too.
+// copyOfSettings() made: an object that the client replaces (also with an
+// equal one), and a change in place of an object or of an object that it
+// holds, are changes too.
 function changedSettings(
   before: Record<string, unknown>,
   after: Record<string, unknown>,
@@ -630,8 +731,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // groups, read before the first connection of a client.
     let defaultOffer: ClientHello;
     let defaultHybridGroups: string[];
-    // The TLS settings of the process before the first connection of a
-    // client.
+    // The TLS settings of the process when it started (from a new Node.js
+    // process): the process must still have them before the first
+    // connection of a client, and after each ping.
     let initialProcessSettings: Record<string, unknown>;
     let clients: ClickHouseClient[] = [];
     let agent: SingleGroupAgent | undefined;
@@ -671,7 +773,18 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // stops.
     beforeAll(async () => {
       support = expectedHybridSupport().support;
-      initialProcessSettings = copyOfSettings(processTlsSettings());
+      initialProcessSettings = copyOfSettings(newProcessTlsSettings());
+      const changedAtLoad = changedSettings(
+        initialProcessSettings,
+        processTlsSettings(),
+      );
+      if (changedAtLoad.length > 0) {
+        throw new Error(
+          `The TLS settings of the process differ from those of a new ` +
+            `Node.js process (${changedAtLoad.join(", ")}): the client or ` +
+            `the test setup changed them when it was loaded`,
+        );
+      }
       // The test counts the connections of the client through the
       // net.client.socket channel. Some older Node.js releases (such as
       // 22.14.0 and 24.0.0) do not publish a TLS socket there.
@@ -769,8 +882,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // on the agent, a subclass or a patch can change each connection. After
     // the ping and LateConnectionWindowMs, the agent must have the options
     // and the createConnection function that it had when the request was
-    // created, the process must have its TLS settings of before the first
-    // connection, and tls.connect() must offer what it offered then: a client
+    // created, the process must have the TLS settings that it had when it
+    // started, and tls.connect() must offer what it offered before the first
+    // connection of a client: a client
     // that changes a TLS setting after a handshake makes its later
     // connections use it. A change after that time is not seen.
     async function pingAndReadHandshake(
@@ -1303,6 +1417,12 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
     minVersion?: string;
     ecdhCurve?: string;
     checkServerIdentity: unknown;
+    secureContext: Tls.SecureContext;
+    raw: ArrayBuffer;
+    groups: Map<string, string[]>;
+    names: Set<string>;
+    cycle: { level: number; self?: unknown };
+    pair: Array<{ level: number }>;
   };
   const certificate = () => Buffer.from("certificate");
   it.each([
@@ -1351,17 +1471,66 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
       changed: ["checkServerIdentity"],
     },
     {
-      what: "equal copies of each value",
+      what: "equal copies in place of the objects",
       change: (s: Settings) => {
         s.list = ["http/1.1"];
         s.buffer = certificate();
         s.buffers = [certificate(), certificate()];
         s.keys = [{ pem: certificate(), passphrase: "secret" }];
       },
-      changed: [],
+      changed: ["list", "buffer", "buffers", "keys"],
+    },
+    {
+      what: "a field of an object of another class changed in place",
+      change: (s: Settings) =>
+        (s.secureContext.context = Tls.createSecureContext().context),
+      changed: ["secureContext"],
+    },
+    {
+      what: "an object with another prototype",
+      change: (s: Settings) => Object.setPrototypeOf(s.secureContext, null),
+      changed: ["secureContext"],
+    },
+    {
+      what: "an ArrayBuffer with a changed byte",
+      change: (s: Settings) => new Uint8Array(s.raw).fill(1, 0, 1),
+      changed: ["raw"],
+    },
+    {
+      what: "an array in a Map that gets one more element",
+      change: (s: Settings) => s.groups.get("default")?.push("X25519"),
+      changed: ["groups"],
+    },
+    {
+      what: "a Set that gets one more value",
+      change: (s: Settings) => s.names.add("other"),
+      changed: ["names"],
+    },
+    {
+      what: "a changed field of an object that holds a reference to itself",
+      change: (s: Settings) => (s.cycle.level = 2),
+      changed: ["cycle"],
+    },
+    {
+      what: "a changed field of an object that an array holds twice",
+      change: (s: Settings) => {
+        const second = s.pair[1];
+        if (second !== undefined) {
+          second.level = 2;
+        }
+      },
+      changed: ["pair"],
+    },
+    {
+      what: "an equal copy in place of one of the two references",
+      change: (s: Settings) => (s.pair[1] = { level: 1 }),
+      changed: ["pair"],
     },
     { what: "no change", change: () => {}, changed: [] },
   ])("should name the settings with $what", ({ change, changed }) => {
+    const cycle: Settings["cycle"] = { level: 1 };
+    cycle.self = cycle;
+    const shared = { level: 1 };
     const settings: Settings = {
       list: ["http/1.1"],
       buffer: certificate(),
@@ -1369,10 +1538,45 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
       keys: [{ pem: certificate(), passphrase: "secret" }],
       minVersion: "TLSv1.3",
       checkServerIdentity: Tls.checkServerIdentity,
+      secureContext: Tls.createSecureContext(),
+      raw: new ArrayBuffer(4),
+      groups: new Map([["default", [HybridGroup]]]),
+      names: new Set(["default"]),
+      cycle,
+      pair: [shared, shared],
     };
     const before = copyOfSettings(settings);
     change(settings);
     expect(changedSettings(before, settings)).toEqual(changed);
+  });
+
+  it("should find the TLS settings of a new Node.js process in this process", () => {
+    // The client and the test setup are loaded: they did not change a TLS
+    // setting of the process.
+    expect(
+      changedSettings(
+        copyOfSettings(newProcessTlsSettings()),
+        processTlsSettings(),
+      ),
+    ).toEqual([]);
+  });
+
+  it("should read the TLS settings of a new Node.js process, not the current ones", () => {
+    const atStart = copyOfSettings(newProcessTlsSettings());
+    const ecdhCurve = Tls.DEFAULT_ECDH_CURVE;
+    const ciphers = Tls.DEFAULT_CIPHERS;
+    try {
+      Tls.DEFAULT_ECDH_CURVE = "X25519";
+      Tls.DEFAULT_CIPHERS = "TLS_AES_128_GCM_SHA256";
+      expect(changedSettings(atStart, newProcessTlsSettings())).toEqual([]);
+      expect(changedSettings(atStart, processTlsSettings())).toEqual([
+        "DEFAULT_ECDH_CURVE",
+        "DEFAULT_CIPHERS",
+      ]);
+    } finally {
+      Tls.DEFAULT_ECDH_CURVE = ecdhCurve;
+      Tls.DEFAULT_CIPHERS = ciphers;
+    }
   });
 });
 
