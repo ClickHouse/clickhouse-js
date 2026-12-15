@@ -54,6 +54,10 @@ function hybridSupport(): string {
   return `no:OpenSSL-${version || "unknown"}-before-3.5`;
 }
 
+// A Cloud host name, also a wildcard name (*.<region>.<provider>.clickhouse.cloud).
+const CloudHostName =
+  /(?:\*\.)?(?:[a-z0-9-]+\.)+clickhouse\.cloud(?![a-z0-9-])/gi;
+
 // The host names of Cloud services are <id>.<region>.<provider>.clickhouse.cloud.
 function cloudOf(host: string): string {
   const match = /^[^.]+\.([a-z0-9-]+)\.([a-z0-9-]+)\.clickhouse\.cloud$/i.exec(
@@ -114,6 +118,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         message = message.replace(new RegExp(escaped, "gi"), "<host>");
       }
+      // A certificate error (ERR_TLS_CERT_ALTNAME_INVALID) shows the names
+      // of the certificate, which can be those of other Cloud services.
+      message = message.replace(CloudHostName, "<cloud-host>");
       return `${err?.code ?? err?.name ?? "Error"}: ${message}`;
     }
 
