@@ -41,33 +41,33 @@ function formatQueryParamsInternal({
     return value ? "1" : "0";
   }
   if (typeof value === "string") {
-    let result = "";
-    for (let i = 0; i < value.length; i++) {
-      switch (value.charCodeAt(i)) {
-        case TabASCII:
-          result += "\\t";
-          break;
-        case NewlineASCII:
-          result += "\\n";
-          break;
-        case CarriageReturnASCII:
-          result += "\\r";
-          break;
-        case SingleQuoteASCII:
-          result += `\\'`;
-          break;
-        case BackslashASCII:
-          result += "\\\\";
-          break;
-        default:
-          result += value[i];
-      }
-    }
-    return wrapStringInQuotes ? `'${result}'` : result;
+    return formatStringParam(value, wrapStringInQuotes);
   }
 
-  if (Array.isArray(value)) {
-    return `[${value
+  // A Buffer is a Uint8Array: its bytes are the text of a String parameter.
+  if (value instanceof Uint8Array) {
+    let text: string;
+    try {
+      text = utf8Decoder.decode(value);
+    } catch {
+      throw new Error(
+        "Unsupported value in query parameters: a Uint8Array or Buffer that is not valid UTF-8.",
+      );
+    }
+    return formatStringParam(text, wrapStringInQuotes);
+  }
+
+  if (value instanceof URL) {
+    return formatStringParam(value.href, wrapStringInQuotes);
+  }
+
+  // A Set or another typed array (Int32Array, Float64Array, ...) is sent as an array.
+  if (
+    Array.isArray(value) ||
+    value instanceof Set ||
+    (ArrayBuffer.isView(value) && !(value instanceof DataView))
+  ) {
+    return `[${Array.from(value as Iterable<unknown>)
       .map((v) =>
         formatQueryParamsInternal({
           value: v,
@@ -124,6 +124,35 @@ function formatQueryParamsInternal({
   throw new Error(`Unsupported value in query parameters: [${value}].`);
 }
 
+function formatStringParam(
+  value: string,
+  wrapStringInQuotes: boolean | undefined,
+): string {
+  let result = "";
+  for (let i = 0; i < value.length; i++) {
+    switch (value.charCodeAt(i)) {
+      case TabASCII:
+        result += "\\t";
+        break;
+      case NewlineASCII:
+        result += "\\n";
+        break;
+      case CarriageReturnASCII:
+        result += "\\r";
+        break;
+      case SingleQuoteASCII:
+        result += `\\'`;
+        break;
+      case BackslashASCII:
+        result += "\\\\";
+        break;
+      default:
+        result += value[i];
+    }
+  }
+  return wrapStringInQuotes ? `'${result}'` : result;
+}
+
 // {'key1':'value1',42:'value2'}
 function formatObjectLikeParam(
   entries: [unknown, unknown][] | MapIterator<[unknown, unknown]>,
@@ -153,6 +182,9 @@ interface FormatQueryParamsOptions {
   // For tuples/arrays, it is required to print NULL instead of \N
   printNullAsKeyword?: boolean;
 }
+
+// ignoreBOM keeps a leading U+FEFF, as the same text passed as a string would.
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 const TabASCII = 9;
 const NewlineASCII = 10;

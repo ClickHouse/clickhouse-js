@@ -297,4 +297,50 @@ describe("formatQueryParams", () => {
       }),
     ).toBe("['2023-05-05','foo',42,NULL]");
   });
+  it("formats a Buffer or Uint8Array as the text of its bytes", () => {
+    const bytes = new Uint8Array([97, 98]);
+    expect(formatQueryParams({ value: bytes })).toBe("ab");
+    expect(formatQueryParams({ value: [bytes] })).toBe("['ab']");
+    expect(
+      formatQueryParams({ value: new TextEncoder().encode("it's\tok") }),
+    ).toBe("it\\'s\\tok");
+  });
+
+  it("keeps a leading byte order mark in a Uint8Array", () => {
+    expect(
+      formatQueryParams({ value: new Uint8Array([0xef, 0xbb, 0xbf, 97, 98]) }),
+    ).toBe("\uFEFFab");
+  });
+
+  it("rejects a Uint8Array that is not valid UTF-8", () => {
+    expect(() =>
+      formatQueryParams({ value: new Uint8Array([0xff, 0xfe]) }),
+    ).toThrow("Unsupported value in query parameters");
+  });
+
+  it("formats a URL as its text", () => {
+    expect(formatQueryParams({ value: new URL("http://x/y?a=1") })).toBe(
+      "http://x/y?a=1",
+    );
+    expect(formatQueryParams({ value: [new URL("http://x/y")] })).toBe(
+      "['http://x/y']",
+    );
+  });
+
+  it("formats a Set as an array", () => {
+    expect(formatQueryParams({ value: new Set([1, 2]) })).toBe("[1,2]");
+    expect(formatQueryParams({ value: new Set(["a", null]) })).toBe(
+      "['a',NULL]",
+    );
+  });
+
+  it("formats typed arrays other than Uint8Array as arrays", () => {
+    expect(formatQueryParams({ value: new Int32Array([1, -2]) })).toBe(
+      "[1,-2]",
+    );
+    expect(formatQueryParams({ value: new Float64Array([0.5, NaN]) })).toBe(
+      "[0.5,nan]",
+    );
+    expect(formatQueryParams({ value: new BigInt64Array([3n]) })).toBe("[3]");
+  });
 });
