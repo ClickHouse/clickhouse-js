@@ -462,6 +462,37 @@ function agentState(agent: {
   };
 }
 
+// The test-only agent of the extra connection: it offers only one group. For
+// each socket that it makes, it records whether tls.connect() got only that
+// group. The options of a request can override the options of an agent (a
+// secureContext has groups of its own).
+class SingleGroupAgent extends Https.Agent {
+  readonly group: string;
+  readonly onlyGroupSockets = new WeakSet<object>();
+
+  constructor(group: string) {
+    super({ keepAlive: true, minVersion: "TLSv1.3", ecdhCurve: group });
+    this.group = group;
+  }
+
+  override createConnection(
+    ...args: Parameters<Https.Agent["createConnection"]>
+  ): ReturnType<Https.Agent["createConnection"]> {
+    const socket = super.createConnection(...args);
+    // SAFETY: the agent gives createConnection the options of tls.connect();
+    // only these two fields are read, and only compared.
+    const options = args[0] as { ecdhCurve?: unknown; secureContext?: unknown };
+    if (
+      socket &&
+      options.ecdhCurve === this.group &&
+      options.secureContext === undefined
+    ) {
+      this.onlyGroupSockets.add(socket);
+    }
+    return socket;
+  }
+}
+
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
   it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
     const row = expectedHybridSupport();
@@ -510,7 +541,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // client.
     let initialProcessSettings: Record<string, unknown>;
     let clients: ClickHouseClient[] = [];
-    let agent: Https.Agent | undefined;
+    let agent: SingleGroupAgent | undefined;
 
     function createCloudClient(
       requestTimeout: number,
@@ -630,14 +661,17 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // the ping ends. A connection counts when the client creates its socket,
     // so a connection with no TLS counts at once. Each test file runs in its
     // own worker, so the channels see only the connections of this test.
-    // With a restricted agent, the ping must use a socket of
-    // this agent, and the agent must have the group list of the test when the
-    // request is created. The agent offers only one group, so a completed
-    // handshake on its socket used this group: it is logged for
+    // With a restricted agent, the ping must use a socket that this agent
+    // made with only its group, and the agent must have the group list of the
+    // test when the request is created. Such a socket offers only one group,
+    // so a completed handshake on it used this group: it is logged for
     // group=unknown.
-    // After the ping and LateConnectionWindowMs, the agent of the request
-    // must have the options and the createConnection function that it had
-    // when the request was created, the process must have its TLS settings
+    // The agent of the request must make its connections with the
+    // createConnection function of its class: a function that the client sets
+    // on the agent can change each connection. After the ping and
+    // LateConnectionWindowMs, the agent must have the options and the
+    // createConnection function that it had when the request was created,
+    // the process must have its TLS settings
     // of before the first connection, and tls.connect() must offer what it
     // offered then: a client that changes a TLS setting after a handshake
     // makes its later connections use it. A change after that time is not
@@ -645,7 +679,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     async function pingAndReadHandshake(
       c: ClickHouseClient,
       what: string,
-      restricted?: { agent: Https.Agent; group: string },
+      restricted?: { agent: SingleGroupAgent; group: string },
     ): Promise<Handshake> {
       const connections: Array<{
         socket: Net.Socket;
@@ -657,8 +691,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         before: Record<string, unknown>;
       }> = [];
       // With a restricted agent: each request used this agent, with the
-      // group list of the test when the request started.
+      // group list of the test when the request was created.
       let restrictedOfferKept = restricted !== undefined;
+      let ownCreateConnection = false;
       const isRestrictedSocket = (socket: Net.Socket) =>
         restricted !== undefined &&
         Object.values(restricted.agent.sockets).some(
@@ -680,9 +715,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           };
         });
       };
-      // Node.js publishes http.client.request.created when it creates the
-      // request, before the agent makes its socket (http.client.request.start
-      // comes later, after the socket listeners of the client ran).
+      // Node.js publishes http.client.request.created after the agent made
+      // the socket of the request, but before the request's "socket"
+      // listeners (the client has one) run. http.client.request.start comes
+      // after them.
       const onRequestCreated = (message: unknown) => {
         // SAFETY: the http.client.request.created channel gives { request }
         // with the ClientRequest that was created.
@@ -700,6 +736,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           // read only by their own keys.
           const agent = requestAgent as { options: Record<string, unknown> };
           agentSettings.push({ agent, before: agentState(agent) });
+          if (Object.prototype.hasOwnProperty.call(agent, "createConnection")) {
+            ownCreateConnection = true;
+          }
         }
         if (
           restricted !== undefined &&
@@ -764,7 +803,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
             handshake.group === "unknown" &&
               restricted !== undefined &&
               restrictedOfferKept &&
-              restrictedSockets.has(socket)
+              restrictedSockets.has(socket) &&
+              restricted.agent.onlyGroupSockets.has(socket)
               ? restricted.group
               : handshake.group,
           );
@@ -793,6 +833,14 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       ) {
         throw new Error(`${what}: the ping did not use the test's agent`);
       }
+      if (
+        restricted !== undefined &&
+        !restricted.agent.onlyGroupSockets.has(connection.socket)
+      ) {
+        throw new Error(
+          `${what}: the connection of the test's agent did not offer only its group`,
+        );
+      }
       if (restricted !== undefined && !restrictedOfferKept) {
         throw new Error(
           `${what}: the request did not use the test's agent with its group list`,
@@ -803,9 +851,16 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           `${what}: expected 1 request with the options of its agent, got ${agentSettings.length}`,
         );
       }
+      if (ownCreateConnection) {
+        throw new Error(
+          `${what}: the agent of the request makes its connections with a ` +
+            `createConnection function of its own, not of its class`,
+        );
+      }
       if (changedAgentSettings.length > 0) {
         throw new Error(
-          `${what}: the options of the agent changed during the ping ` +
+          `${what}: the options or the createConnection function of the ` +
+            `agent changed during the ping ` +
             `(${changedAgentSettings.join(", ")}): later connections use them`,
         );
       }
@@ -858,11 +913,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         // Thus one more connection offers only the hybrid group: a classical
         // service refuses it. A test-only agent; the client never sets the
         // TLS groups itself.
-        agent = new Https.Agent({
-          keepAlive: true,
-          minVersion: "TLSv1.3",
-          ecdhCurve: HybridGroup,
-        });
+        agent = new SingleGroupAgent(HybridGroup);
         const probe = await pingAndReadHandshake(
           createCheckedClient(agent),
           `Ping with only ${HybridGroup}`,

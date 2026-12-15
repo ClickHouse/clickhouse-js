@@ -226,6 +226,8 @@ jobs:
             echo "::error::The Node.js build of this job links a system OpenSSL before 3.5 ($support): the Cloud job needs an official Node.js build with OpenSSL 3.5 or later."
           elif [ -n "$support" ]; then
             echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
+          elif [ -f "$log" ] && grep -a -q 'net.client.socket events for one TLS connection' "$log"; then
+            echo "::error::The Node.js release of this job publishes no net.client.socket event for a TLS socket, so the TLS key exchange test cannot count the connections: the Cloud job needs a later release."
           elif [ -f "$log" ] && grep -a -q 'cannot place' "$log"; then
             echo "::error::The table of the test cannot place the Node.js runtime of this job: update the table of the test."
           elif [ -s "$results" ] && jq -e --arg title "$table_test" 'any(.testResults[]?.assertionResults[]?; .title == $title and .status == "failed" and any(.failureMessages[]?; contains("update the table")))' "$results" >/dev/null 2>&1; then
