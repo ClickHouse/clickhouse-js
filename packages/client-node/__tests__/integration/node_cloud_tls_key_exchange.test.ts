@@ -3,6 +3,7 @@ import * as DiagnosticsChannel from "node:diagnostics_channel";
 import type Http from "node:http";
 import Https from "node:https";
 import type Net from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import type Tls from "node:tls";
 import {
   ClickHouseLogLevel,
@@ -38,8 +39,11 @@ const HybridGroups = [HybridGroup, "SecP256r1MLKEM768", "SecP384r1MLKEM1024"];
 
 const strict = process.env["CH_EXPECT_HYBRID_KEX"] === "1";
 // A retry can connect to another endpoint of the service, and hide a
-// classical handshake: strict mode does not retry.
-const strictOptions = strict ? { retry: 0 } : {};
+// TLS 1.2 or classical handshake: the checked tests do not retry.
+const NoRetry = { retry: 0 };
+
+// The longest wake-up, below the hook timeout of 5 minutes.
+const WakeUpPeriodMs = 240_000;
 
 // Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
 // check also gives "no" on Bun.
@@ -55,15 +59,19 @@ function hybridSupport(): string {
 }
 
 // A Cloud host name, also a wildcard name (*.<region>.<provider>.clickhouse.cloud).
+// A match starts only where a label starts, not in the middle of one.
 const CloudHostName =
-  /(?:\*\.)?(?:[a-z0-9-]+\.)+clickhouse\.cloud(?![a-z0-9-])/gi;
+  /(?<![\w-])(?:\*\.)?(?:[\w-]+\.)+clickhouse\.cloud(?![\w-])/gi;
 
 // The host names of Cloud services are <id>.<region>.<provider>.clickhouse.cloud.
+// A private endpoint has one more label before the provider: vpce (AWS),
+// p (GCP) or privatelink (Azure).
 function cloudOf(host: string): string {
-  const match = /^[^.]+\.([a-z0-9-]+)\.([a-z0-9-]+)\.clickhouse\.cloud$/i.exec(
-    host,
-  );
-  return match ? `${match[2]}/${match[1]}` : "unknown";
+  const match =
+    /^[^.]+\.([a-z0-9-]+)\.(?:(?:vpce|p|privatelink)\.)?([a-z0-9-]+)\.clickhouse\.cloud\.?$/i.exec(
+      host,
+    );
+  return match ? `${match[2]}/${match[1]}`.toLowerCase() : "unknown";
 }
 
 interface Handshake {
@@ -100,14 +108,20 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       requestTimeout: number,
       httpAgent?: Https.Agent,
     ): ClickHouseClient {
-      return createClient({
-        url: `https://${host}:8443`,
-        password,
-        request_timeout: requestTimeout,
-        // A failed request logs its error, which can show the host name.
-        log: { level: ClickHouseLogLevel.OFF },
-        ...(httpAgent !== undefined && { http_agent: httpAgent }),
-      });
+      try {
+        return createClient({
+          url: `https://${host}:8443`,
+          password,
+          request_timeout: requestTimeout,
+          // A failed request logs its error, which can show the host name.
+          log: { level: ClickHouseLogLevel.OFF },
+          ...(httpAgent !== undefined && { http_agent: httpAgent }),
+        });
+      } catch (error) {
+        // The error for a malformed URL keeps the URL in its cause, and
+        // Vitest prints the cause: throw an error with no cause.
+        throw new Error(`Cannot create the client: ${describeError(error)}`);
+      }
     }
 
     function describeError(error: unknown): string {
@@ -125,20 +139,25 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     }
 
     // The service can be idle. Wake it up with a client whose connections
-    // the test does not check, so that each test pings only once.
+    // the test does not check, so that each test pings only once. A ping
+    // that fails quickly (for example, a 503 while the service starts) is
+    // tried again 1 s later, until the wake-up period ends (in the hook
+    // timeout of 5 minutes).
     beforeAll(async () => {
       host = getFromEnv(EnvKeys.host);
       password = getFromEnv(EnvKeys.password);
       const wakeUpClient = createCloudClient(10_000);
       try {
+        const deadline = Date.now() + WakeUpPeriodMs;
         let lastError: unknown;
-        for (let attempt = 1; attempt <= 30; attempt++) {
+        do {
           const result = await wakeUpClient.ping();
           if (result.success) {
             return;
           }
           lastError = result.error;
-        }
+          await sleep(1_000);
+        } while (Date.now() < deadline);
         throw new Error(
           `The service did not wake up: ${describeError(lastError)}`,
         );
@@ -223,7 +242,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
 
     it(
       "should complete a TLS 1.3 handshake with the default TLS settings",
-      strictOptions,
+      NoRetry,
       async () => {
         client = createCloudClient(60_000);
         const handshake = await pingAndReadHandshake(client, "Ping");
@@ -247,7 +266,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // classical service refuses it.
     it(
       `should connect with only ${HybridGroup} in strict mode`,
-      strictOptions,
+      NoRetry,
       async ({ skip }) => {
         if (!strict) {
           skip("strict mode is off (CH_EXPECT_HYBRID_KEX is not 1)");
