@@ -467,9 +467,11 @@ export class ClickHouseClient<Stream = unknown> {
     // The client sends the query as written, unless values follow it. Then,
     // the server reads the data directly after the statement
     // (`INSERT ... FORMAT CSV`) and rejects a `;` before the data. For this
-    // reason, the client removes trailing semicolons in that case.
+    // reason, the client removes trailing semicolons in that case. When the
+    // query itself holds rows after the format name, its end is data, and
+    // the client sends it as written.
     const query =
-      values === undefined
+      values === undefined || hasInlineData(params.query)
         ? params.query
         : removeTrailingSemi(params.query.trim());
     const decompress_response_stream =
@@ -752,6 +754,14 @@ function setResponseSpanAttributes(
 function getServerFormat(headers: ResponseHeaders): string | undefined {
   const value = headers[FORMAT_HEADER_NAME];
   return Array.isArray(value) ? value[0] : value;
+}
+
+// Matches rows after `FORMAT <name>`, such as `INSERT INTO t FORMAT TSV\n1\tabc;`.
+// The server reads them as data, so a final `;` or space belongs to the last value.
+const INLINE_DATA_AFTER_FORMAT = /\bFORMAT\s+\w+\s[\s;]*[^\s;]/i;
+
+function hasInlineData(query: string): boolean {
+  return INLINE_DATA_AFTER_FORMAT.test(query);
 }
 
 function removeTrailingSemi(query: string) {
