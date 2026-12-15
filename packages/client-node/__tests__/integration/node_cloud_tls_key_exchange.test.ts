@@ -347,7 +347,15 @@ function isHybrid(group: string): boolean {
 describe("[Node.js] Hybrid post-quantum TLS support of the runtime", () => {
   it(`should offer ${HybridGroup} by default only where the table says so`, async () => {
     const expected = expectedHybridSupport();
-    const offered = (await readClientHello({})).groups.includes(HybridGroup);
+    const offer = await readClientHello({});
+    // Each Node.js release offers X25519, the classical group of Cloud, by
+    // default. Without it (or with an empty offer, which a reader that reads
+    // nothing gives), a release marked "no" would pass.
+    expect(
+      offer.groups.includes("X25519"),
+      "the default offer of tls.connect() has no X25519",
+    ).toBe(true);
+    const offered = offer.groups.includes(HybridGroup);
     expect(
       offered,
       `Node.js ${process.versions.node} (OpenSSL ${process.versions.openssl}) ` +
