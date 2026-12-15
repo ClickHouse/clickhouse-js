@@ -113,9 +113,7 @@ interface TableRow {
 // the table gives to it. A Node.js build that links the OpenSSL of the
 // system (not an official build) offers the groups of that OpenSSL.
 function expectedHybridSupport(): TableRow {
-  // SAFETY: process.versions only has string values; the entries that are
-  // not there are undefined, and each read below checks for undefined.
-  const versions = process.versions as Record<string, string | undefined>;
+  const versions = process.versions;
   for (const runtime of ["bun", "deno"]) {
     if (versions[runtime] !== undefined) {
       throw cannotPlace(`the runtime ${runtime}`);
@@ -310,15 +308,18 @@ const NoRetry = { retry: 0 };
 const LateConnectionWindowMs = 500;
 
 // The Cloud job stops after 8 minutes. This test runs after the other Cloud
-// tests, which end up to about 3 minutes into the job. No wake-up ping starts
-// after 2 minutes, and a ping that started before can end up to twice its
-// request timeout (10 s) later.
+// tests, which end up to about 3 min 10 s into the job (main, December 2026).
+// No wake-up ping starts after 2 minutes, and a ping that started before can
+// end up to twice its request timeout (10 s) later: over TLS, the client's
+// request timeout fires after twice its value when the request cannot leave
+// the socket (issue #1380).
 const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
-// stalled handshake fails a ping after about twice this time (40 s). With
-// group=unknown, the test makes two checked pings, and each waits
+// stalled handshake fails a ping after about twice this time (40 s, #1380).
+// With group=unknown, the test makes two checked pings, and each waits
 // LateConnectionWindowMs more. In the worst case, the test thus ends about
-// 3 min + 2 min 20 s + 81 s into the job, before the job stops.
+// 3 min 10 s + 2 min 20 s + 81 s (about 7 minutes) into the job, before the
+// job stops.
 const CheckTimeoutMs = 20_000;
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
@@ -405,9 +406,10 @@ interface Handshake {
 }
 
 function groupOf(socket: Tls.TLSSocket): string {
-  // SAFETY: getEphemeralKeyInfo() gives null, {}, or an object with these
-  // optional fields (its type misses the TLSGroup name of Node.js 24.19.0 and
-  // 26.5.0); each field is read with ?. below.
+  // SAFETY: getEphemeralKeyInfo() gives null, {}, or an object with some of
+  // these fields; its declared type has a required size and a bare object
+  // member. The object is read with ?., and the size only for type DH, which
+  // always has it.
   const info = socket.getEphemeralKeyInfo() as {
     type?: string;
     name?: string;
