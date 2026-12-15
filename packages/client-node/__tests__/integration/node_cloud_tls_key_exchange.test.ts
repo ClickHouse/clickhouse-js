@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import * as DiagnosticsChannel from "node:diagnostics_channel";
 import { once } from "node:events";
+import * as Fs from "node:fs";
 import type Http from "node:http";
 import Https from "node:https";
 import Net from "node:net";
@@ -421,6 +422,11 @@ function groupOf(socket: Tls.TLSSocket): string {
   return info?.name ?? "unknown";
 }
 
+// The TLS version and the group of a socket whose handshake completed.
+function handshakeOf(socket: Tls.TLSSocket): Handshake {
+  return { protocol: socket.getProtocol(), group: groupOf(socket) };
+}
+
 function isHybrid(group: string): boolean {
   return HybridGroups.includes(group);
 }
@@ -436,15 +442,61 @@ function processTlsSettings(): Record<string, unknown> {
   };
 }
 
-// The names of the settings whose values differ (compared with Object.is: a
-// setting that is an array or a Buffer must be the same object).
+// A copy of a value that the client can change in place: an array (with a
+// copy of each element) or the bytes of a Buffer or another view of an
+// ArrayBuffer. Other values are kept as they are.
+function copyOf(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(copyOf);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return Buffer.from(
+      new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+    );
+  }
+  return value;
+}
+
+// Whether a value equals a copy that copyOf() made: an array or the bytes of
+// a view by their contents, any other value with Object.is.
+function equalsCopy(copy: unknown, value: unknown): boolean {
+  if (Array.isArray(copy)) {
+    return (
+      Array.isArray(value) &&
+      value.length === copy.length &&
+      copy.every((item, index) => equalsCopy(item, value[index]))
+    );
+  }
+  if (Buffer.isBuffer(copy)) {
+    return (
+      ArrayBuffer.isView(value) &&
+      copy.equals(
+        new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
+      )
+    );
+  }
+  return Object.is(copy, value);
+}
+
+// Copies of the values of settings, for changedSettings().
+function copyOfSettings(
+  settings: Record<string, unknown>,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(settings).map(([name, value]) => [name, copyOf(value)]),
+  );
+}
+
+// The names of the settings whose values differ from the copies that
+// copyOfSettings() made: a change of an array or a Buffer in place is a
+// change too.
 function changedSettings(
   before: Record<string, unknown>,
   after: Record<string, unknown>,
 ): string[] {
   const names = new Set([...Object.keys(before), ...Object.keys(after)]);
   return [...names]
-    .filter((name) => !Object.is(before[name], after[name]))
+    .filter((name) => !equalsCopy(before[name], after[name]))
     .map((name) => (/^\w+$/.test(name) ? name : "(another setting)"));
 }
 
@@ -582,7 +634,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // stops.
     beforeAll(async () => {
       support = expectedHybridSupport().support;
-      initialProcessSettings = processTlsSettings();
+      initialProcessSettings = copyOfSettings(processTlsSettings());
       // The test counts the connections of the client through the
       // net.client.socket channel. Some older Node.js releases (such as
       // 22.14.0 and 24.0.0) do not publish a TLS socket there.
@@ -713,10 +765,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         const connection: (typeof connections)[number] = { socket };
         connections.push(connection);
         socket.once("secureConnect", () => {
-          connection.handshake = {
-            protocol: socket.getProtocol(),
-            group: groupOf(socket),
-          };
+          connection.handshake = handshakeOf(socket);
         });
       };
       // Node.js publishes http.client.request.created after the agent made
@@ -739,7 +788,10 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           // SAFETY: the options of an agent are an object (checked above),
           // read only by their own keys.
           const agent = requestAgent as { options: Record<string, unknown> };
-          agentSettings.push({ agent, before: agentState(agent) });
+          agentSettings.push({
+            agent,
+            before: copyOfSettings(agentState(agent)),
+          });
           const prototype: unknown = Object.getPrototypeOf(agent);
           if (
             Object.prototype.hasOwnProperty.call(agent, "createConnection") ||
@@ -1005,5 +1057,114 @@ describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
     expect(parseClientHello(split.subarray(0, split.length - 1))).toBe(
       undefined,
     );
+  });
+});
+
+describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
+  // A self-signed certificate for localhost and 127.0.0.1 (see
+  // packages/client-node/__tests__/unit/node_post_quantum_tls.test.ts).
+  const certsPath = "packages/client-node/__tests__/fixtures";
+  const cert = Fs.readFileSync(`${certsPath}/localhost.crt`);
+  const key = Fs.readFileSync(`${certsPath}/localhost.key`);
+
+  // Completes a handshake of tls.connect(), with the default groups, with a
+  // local server that allows only the given group and TLS version. Gives
+  // what handshakeOf() reads on the client and the TLS version of the
+  // server's socket, or fails after 5 s.
+  async function localHandshake(
+    group: string,
+    version: Tls.SecureVersion,
+  ): Promise<{ client: Handshake; server: string | null }> {
+    const serverSockets: Net.Socket[] = [];
+    const server = Tls.createServer({
+      cert,
+      key,
+      ecdhCurve: group,
+      minVersion: version,
+      maxVersion: version,
+    });
+    server.on("connection", (socket: Net.Socket) => {
+      serverSockets.push(socket);
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    let socket: Tls.TLSSocket | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const serverSide = new Promise<Tls.TLSSocket>((resolve, reject) => {
+        server.once("secureConnection", resolve);
+        server.on("tlsClientError", reject);
+      });
+      const client = Tls.connect({
+        host: "127.0.0.1",
+        // SAFETY: the server listens on a TCP address (the "listening" event
+        // above), so address() is an AddressInfo.
+        port: (server.address() as Net.AddressInfo).port,
+        servername: "localhost",
+        ca: cert,
+      });
+      socket = client;
+      const clientSide = new Promise<Handshake>((resolve, reject) => {
+        client.once("secureConnect", () => resolve(handshakeOf(client)));
+        client.on("error", reject);
+      });
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error("no handshake in 5 s")),
+          5_000,
+        );
+      });
+      const [handshake, serverSocket] = await Promise.race([
+        Promise.all([clientSide, serverSide]),
+        timeout,
+      ]);
+      return { client: handshake, server: serverSocket.getProtocol() };
+    } finally {
+      clearTimeout(timer);
+      socket?.destroy();
+      for (const serverSocket of serverSockets) {
+        serverSocket.destroy();
+      }
+      server.close();
+    }
+  }
+
+  // Each group is in the default offer of every Node.js release. Only X25519
+  // has a key share in it, so a server that allows only prime256v1 or
+  // ffdhe2048 answers with a HelloRetryRequest. A reader that reports a fixed
+  // group, the first group of the offer, or TLS 1.3 for each handshake fails.
+  it.each([
+    { what: "a key share", group: "X25519", keyShare: true },
+    { what: "a HelloRetryRequest", group: "prime256v1", keyShare: false },
+    { what: "an FFDHE group", group: "ffdhe2048", keyShare: false },
+  ])(
+    "should read the group of a TLS 1.3 handshake with $what",
+    async ({ group, keyShare }) => {
+      const offer = await readClientHello({});
+      expect(offer.groups).toContain(group);
+      expect(offer.keyShares.includes(group)).toBe(keyShare);
+      expect(await localHandshake(group, "TLSv1.3")).toEqual({
+        client: { protocol: "TLSv1.3", group },
+        server: "TLSv1.3",
+      });
+    },
+  );
+
+  it("should read the version and the group of a TLS 1.2 handshake", async () => {
+    expect(await localHandshake("X25519", "TLSv1.2")).toEqual({
+      client: { protocol: "TLSv1.2", group: "X25519" },
+      server: "TLSv1.2",
+    });
+  });
+
+  // Some releases give no name for a hybrid group (see the top of this file).
+  it.skipIf(
+    compareVersions(parseVersion(process.versions.openssl) ?? [0], [3, 5, 0]) <
+      0,
+  )("should read a hybrid group as its name or unknown", async () => {
+    const handshake = await localHandshake(HybridGroup, "TLSv1.3");
+    expect(handshake.server).toEqual("TLSv1.3");
+    expect(handshake.client.protocol).toEqual("TLSv1.3");
+    expect([HybridGroup, "unknown"]).toContain(handshake.client.group);
   });
 });
