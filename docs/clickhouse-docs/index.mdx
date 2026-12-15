@@ -1134,7 +1134,7 @@ Node.js client optionally supports both basic (Certificate Authority only)
 and mutual (Certificate Authority and client certificates) TLS.
 
 The `tls` option needs an `https://` URL. With an `http://` URL, the client ignores the `tls` option and connects in plain text.
-It sends the password and the data unencrypted, and it does not send a client certificate. The client gives no error or warning about the ignored option.
+It sends the credentials and the data unencrypted, and it does not send a client certificate. The client gives no error or warning about the ignored option.
 
 Basic TLS configuration example, assuming that you have your certificates in `certs` folder
 and CA file name is `CA.pem`:
@@ -1204,7 +1204,7 @@ For the server side, and for how to see the key exchange of a connection, see [D
 
 A [custom HTTPS agent](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) with the `ecdhCurve` option offers only the groups in that option: the option replaces the default list. Include `X25519MLKEM768` to keep the post-quantum key exchange.
 To also connect to a server without it, include the classical groups that the server supports, for example `X25519`, `P-256` and `P-384`: `ecdhCurve: 'X25519MLKEM768:X25519:P-256:P-384'`.
-A list that has no group of the server fails with an `EPROTO` error and the message `alert handshake failure`.
+A list that has no group that the server supports fails with an `EPROTO` error and the message `alert handshake failure`.
 OpenSSL before 3.5 does not know `X25519MLKEM768`: on such a runtime, each request with `X25519MLKEM768` in the list fails with `Failed to set ECDH curve` (`ERR_CRYPTO_OPERATION_FAILED`).
 Of the hybrid groups, Node.js offers only `X25519MLKEM768` by default. For a server that requires another hybrid group, for example `SecP384r1MLKEM1024`, set `ecdhCurve` to a list with that group and the default groups that you need, for example `SecP384r1MLKEM1024:X25519MLKEM768:X25519:P-256:P-384`.
 

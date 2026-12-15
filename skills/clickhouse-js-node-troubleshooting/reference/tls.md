@@ -2,7 +2,7 @@
 
 > **Requires:** `>= 0.0.8` (basic and mutual TLS support added in 0.0.8). For custom HTTP agent with TLS, see `>= 1.2.0` (`http_agent` option); note that when using a custom agent, the `tls` config option is ignored.
 
-The `tls` option needs an `https://` URL. With `http://`, the client ignores it and connects in plain text. It sends the password and the data unencrypted, and it does not send a client certificate. The client gives no error or warning about the ignored option.
+The `tls` option needs an `https://` URL. With `http://`, the client ignores it and connects in plain text. It sends the credentials and the data unencrypted, and it does not send a client certificate. The client gives no error or warning about the ignored option.
 
 ## Basic TLS (CA certificate only)
 
@@ -102,7 +102,7 @@ The server uses a self-signed cert (the certificate is its own CA). Options in o
 
 One cause: the server requires the post-quantum key exchange `X25519MLKEM768`, and the OpenSSL library of the Node.js runtime is older than 3.5. Check it with `node -p process.versions.openssl`, and use a Node.js release with OpenSSL 3.5 or later (see [Post-quantum TLS](#post-quantum-tls)).
 
-Another cause: the `ecdhCurve` option of a custom `http_agent` has no group that the server supports, for example `X25519MLKEM768:X25519` and a server that supports only `P-256`. The option replaces the default list of groups. Include `X25519MLKEM768` to keep the post-quantum key exchange. To also connect to a server without it, include the classical groups that the server supports: `ecdhCurve: "X25519MLKEM768:X25519:P-256:P-384"`.
+Another cause: the `ecdhCurve` option of a custom `http_agent` has no group that the server supports, for example `X25519MLKEM768:X25519` and a server that supports only `P-256`. The option replaces the default list of groups. Include `X25519MLKEM768` to keep the post-quantum key exchange. To also connect to a server without it, include the classical groups that the server supports, for example `ecdhCurve: "X25519MLKEM768:X25519:P-256:P-384"`.
 
 Of the hybrid groups, Node.js offers only `X25519MLKEM768` by default. A server can require another hybrid group, for example `SecP384r1MLKEM1024`. For such a server, set `ecdhCurve` of a custom `http_agent` to a list with that group and the default groups that you need, for example `SecP384r1MLKEM1024:X25519MLKEM768:X25519:P-256:P-384`.
 
