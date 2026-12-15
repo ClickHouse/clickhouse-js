@@ -317,11 +317,19 @@ const LateConnectionWindowMs = 500;
 const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
 // stalled handshake fails a ping after about twice this time (40 s, #1380).
+const CheckTimeoutMs = 20_000;
+// The request timeout of the client is an idle timeout: a response that comes
+// slowly can take longer. An abort signal thus ends each ping at the latest
+// at these times: a wake-up ping WakeUpPingLimitMs after the end of the
+// wake-up period, a checked ping CheckLimitMs after its start.
+const WakeUpPingLimitMs = 20_000;
+const CheckLimitMs = 2 * CheckTimeoutMs;
 // With group=unknown, the test makes two checked pings, and each waits
 // LateConnectionWindowMs more and then reads one local ClientHello (at most
 // 5 s). In the worst case, the test thus ends about 3 min 10 s + 2 min 20 s
-// + 91 s (about 7 minutes) into the job, before the job stops.
-const CheckTimeoutMs = 20_000;
+// + 91 s (about 7 minutes) into the job, before the job stops. The
+// server-free tests of this file take about one second together. A local
+// handshake or ClientHello that does not come fails its test after 5 s.
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
 // The certificate errors are the codes that Node.js gives to the OpenSSL
@@ -375,13 +383,21 @@ function describeError(error: unknown): string {
   } else {
     parts.push("Error");
   }
-  const reason = /:SSL routines:\w+:([a-z0-9 /]+):/i.exec(message);
-  if (reason !== null) {
-    parts.push(`(${reason[1]})`);
-  }
-  const alert = /SSL alert number (\d+)/.exec(message);
-  if (alert !== null) {
-    parts.push(`alert ${alert[1]}`);
+  // Only the errors of the TLS layer of Node.js have an OpenSSL reason. The
+  // message of another error, such as an HTTP error, can be the text of the
+  // response.
+  if (
+    typeof err?.code === "string" &&
+    /^(EPROTO|ERR_SSL_|ERR_TLS_)/.test(err.code)
+  ) {
+    const reason = /:SSL routines:\w+:([a-z0-9 /]+):/i.exec(message);
+    if (reason !== null) {
+      parts.push(`(${reason[1]})`);
+    }
+    const alert = /SSL alert number (\d+)/.exec(message);
+    if (alert !== null) {
+      parts.push(`alert ${alert[1]}`);
+    }
   }
   if (ClientMessages.includes(message)) {
     parts.push(message);
@@ -442,9 +458,20 @@ function processTlsSettings(): Record<string, unknown> {
   };
 }
 
-// A copy of a value that the client can change in place: an array (with a
-// copy of each element) or the bytes of a Buffer or another view of an
-// ArrayBuffer. Other values are kept as they are.
+// Whether a value is a plain object, such as an element { pem, passphrase }
+// of the key option.
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+// A copy of a value that the client can change in place: an array or a
+// plain object (with a copy of each element), or the bytes of a Buffer or
+// another view of an ArrayBuffer. Other values, such as functions and other
+// objects, are kept as they are.
 function copyOf(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(copyOf);
@@ -454,11 +481,16 @@ function copyOf(value: unknown): unknown {
       new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
     );
   }
+  if (isPlainObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([name, item]) => [name, copyOf(item)]),
+    );
+  }
   return value;
 }
 
-// Whether a value equals a copy that copyOf() made: an array or the bytes of
-// a view by their contents, any other value with Object.is.
+// Whether a value equals a copy that copyOf() made: an array, a plain object
+// and the bytes of a view by their contents, any other value with Object.is.
 function equalsCopy(copy: unknown, value: unknown): boolean {
   if (Array.isArray(copy)) {
     return (
@@ -474,6 +506,13 @@ function equalsCopy(copy: unknown, value: unknown): boolean {
         new Uint8Array(value.buffer, value.byteOffset, value.byteLength),
       )
     );
+  }
+  if (isPlainObject(copy)) {
+    if (!isPlainObject(value)) {
+      return false;
+    }
+    const names = new Set([...Object.keys(copy), ...Object.keys(value)]);
+    return [...names].every((name) => equalsCopy(copy[name], value[name]));
   }
   return Object.is(copy, value);
 }
@@ -666,7 +705,12 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         let lastError: unknown;
         let attempt = 0;
         do {
-          const result = await wakeUpClient.ping();
+          const result = await wakeUpClient.ping({
+            select: false,
+            abort_signal: AbortSignal.timeout(
+              deadline + WakeUpPingLimitMs - Date.now(),
+            ),
+          });
           if (result.success) {
             return;
           }
@@ -733,7 +777,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
     // that changes a TLS setting after a handshake makes its later
     // connections use it. A change after that time is not seen.
     async function pingAndReadHandshake(
-      c: ClickHouseClient,
+      makeClient: () => ClickHouseClient,
       what: string,
       restricted?: { agent: SingleGroupAgent; group: string },
     ): Promise<Handshake> {
@@ -835,7 +879,13 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       DiagnosticsChannel.subscribe("http.client.request.start", onRequestStart);
       let result: PingResult;
       try {
-        result = await c.ping();
+        // The client is created after the subscriptions: a connection that
+        // it makes when it is created is counted too.
+        const c = makeClient();
+        result = await c.ping({
+          select: false,
+          abort_signal: AbortSignal.timeout(CheckLimitMs),
+        });
         await sleep(LateConnectionWindowMs);
       } finally {
         DiagnosticsChannel.unsubscribe("net.client.socket", onSocket);
@@ -951,7 +1001,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       NoRetry,
       async () => {
         const handshake = await pingAndReadHandshake(
-          createCheckedClient(),
+          () => createCheckedClient(),
           "Ping",
         );
         expect(handshake.protocol).toEqual("TLSv1.3");
@@ -978,8 +1028,9 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
         // service refuses it. A test-only agent; the client never sets the
         // TLS groups itself.
         agent = new SingleGroupAgent(HybridGroup);
+        const restrictedAgent = agent;
         const probe = await pingAndReadHandshake(
-          createCheckedClient(agent),
+          () => createCheckedClient(restrictedAgent),
           `Ping with only ${HybridGroup}`,
           { agent, group: HybridGroup },
         );
@@ -1038,7 +1089,15 @@ describe("[Node.js] ClientHello reader of the TLS key exchange test", () => {
 
   it("should read a ClientHello that is split over two records", async () => {
     const data = await captureClientHello({});
-    const fragment = data.subarray(5, 5 + data.readUInt16BE(3));
+    // The handshake data of each record of the capture: a ClientHello can
+    // already come in more than one record.
+    const fragments: Buffer[] = [];
+    for (let offset = 0; offset + 5 <= data.length;) {
+      const end = offset + 5 + data.readUInt16BE(offset + 3);
+      fragments.push(data.subarray(offset + 5, end));
+      offset = end;
+    }
+    const fragment = Buffer.concat(fragments);
     const half = Math.floor(fragment.length / 2);
     const record = (part: Buffer) =>
       Buffer.concat([
@@ -1064,17 +1123,30 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
   // A self-signed certificate for localhost and 127.0.0.1 (see
   // packages/client-node/__tests__/unit/node_post_quantum_tls.test.ts).
   const certsPath = "packages/client-node/__tests__/fixtures";
-  const cert = Fs.readFileSync(`${certsPath}/localhost.crt`);
-  const key = Fs.readFileSync(`${certsPath}/localhost.key`);
+  let cert: Buffer;
+  let key: Buffer;
+
+  beforeAll(() => {
+    cert = Fs.readFileSync(`${certsPath}/localhost.crt`);
+    key = Fs.readFileSync(`${certsPath}/localhost.key`);
+  });
+
+  // The group name that getEphemeralKeyInfo() of the socket gives, if any.
+  function runtimeGroupName(socket: Tls.TLSSocket): unknown {
+    // SAFETY: getEphemeralKeyInfo() gives null or an object; only its name
+    // field is read, and only compared.
+    return (socket.getEphemeralKeyInfo() as { name?: unknown } | null)?.name;
+  }
 
   // Completes a handshake of tls.connect(), with the default groups, with a
   // local server that allows only the given group and TLS version. Gives
-  // what handshakeOf() reads on the client and the TLS version of the
-  // server's socket, or fails after 5 s.
+  // what handshakeOf() reads on the client, the group name that the runtime
+  // gives on the client, and the TLS version of the server's socket, or
+  // fails after 5 s.
   async function localHandshake(
     group: string,
     version: Tls.SecureVersion,
-  ): Promise<{ client: Handshake; server: string | null }> {
+  ): Promise<{ client: Handshake; name: unknown; server: string | null }> {
     const serverSockets: Net.Socket[] = [];
     const server = Tls.createServer({
       cert,
@@ -1104,21 +1176,28 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
         ca: cert,
       });
       socket = client;
-      const clientSide = new Promise<Handshake>((resolve, reject) => {
-        client.once("secureConnect", () => resolve(handshakeOf(client)));
-        client.on("error", reject);
-      });
+      const clientSide = new Promise<{ handshake: Handshake; name: unknown }>(
+        (resolve, reject) => {
+          client.once("secureConnect", () =>
+            resolve({
+              handshake: handshakeOf(client),
+              name: runtimeGroupName(client),
+            }),
+          );
+          client.on("error", reject);
+        },
+      );
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error("no handshake in 5 s")),
           5_000,
         );
       });
-      const [handshake, serverSocket] = await Promise.race([
+      const [{ handshake, name }, serverSocket] = await Promise.race([
         Promise.all([clientSide, serverSide]),
         timeout,
       ]);
-      return { client: handshake, server: serverSocket.getProtocol() };
+      return { client: handshake, name, server: serverSocket.getProtocol() };
     } finally {
       clearTimeout(timer);
       socket?.destroy();
@@ -1141,9 +1220,16 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
     "should read the group of a TLS 1.3 handshake with $what",
     async ({ group, keyShare }) => {
       const offer = await readClientHello({});
-      expect(offer.groups).toContain(group);
-      expect(offer.keyShares.includes(group)).toBe(keyShare);
-      expect(await localHandshake(group, "TLSv1.3")).toEqual({
+      expect(
+        offer.groups.includes(group),
+        `the default offer of tls.connect() has no ${group}`,
+      ).toBe(true);
+      expect(
+        offer.keyShares.includes(group),
+        `the default offer of tls.connect() has ${keyShare ? "no" : "a"} key share for ${group}`,
+      ).toBe(keyShare);
+      const { client, server } = await localHandshake(group, "TLSv1.3");
+      expect({ client, server }).toEqual({
         client: { protocol: "TLSv1.3", group },
         server: "TLSv1.3",
       });
@@ -1151,20 +1237,192 @@ describe("[Node.js] Handshake reader of the TLS key exchange test", () => {
   );
 
   it("should read the version and the group of a TLS 1.2 handshake", async () => {
-    expect(await localHandshake("X25519", "TLSv1.2")).toEqual({
+    const { client, server } = await localHandshake("X25519", "TLSv1.2");
+    expect({ client, server }).toEqual({
       client: { protocol: "TLSv1.2", group: "X25519" },
       server: "TLSv1.2",
     });
   });
 
-  // Some releases give no name for a hybrid group (see the top of this file).
+  // OpenSSL before 3.5 has no hybrid group. Some releases give no name for a
+  // hybrid group (see the top of this file): then the reader must give
+  // unknown, which makes the Cloud test check the extra connection.
   it.skipIf(
     compareVersions(parseVersion(process.versions.openssl) ?? [0], [3, 5, 0]) <
       0,
-  )("should read a hybrid group as its name or unknown", async () => {
-    const handshake = await localHandshake(HybridGroup, "TLSv1.3");
-    expect(handshake.server).toEqual("TLSv1.3");
-    expect(handshake.client.protocol).toEqual("TLSv1.3");
-    expect([HybridGroup, "unknown"]).toContain(handshake.client.group);
+  )(
+    "should read a hybrid group by the name that the runtime gives, or as unknown",
+    async () => {
+      const { client, name, server } = await localHandshake(
+        HybridGroup,
+        "TLSv1.3",
+      );
+      expect(server).toEqual("TLSv1.3");
+      expect([HybridGroup, undefined]).toContain(name);
+      expect(client).toEqual({
+        protocol: "TLSv1.3",
+        group: name ?? "unknown",
+      });
+    },
+  );
+
+  // What getEphemeralKeyInfo() gives on the Node.js releases: null with no
+  // handshake, {} for a group with no name, the name for an ECDH group or a
+  // TLSGroup, and the type DH with the size for an FFDHE group.
+  it.each([
+    { info: null, group: "unknown" },
+    { info: {}, group: "unknown" },
+    { info: { type: "ECDH", name: "X448", size: 448 }, group: "X448" },
+    {
+      info: { type: "TLSGroup", name: "SecP384r1MLKEM1024" },
+      group: "SecP384r1MLKEM1024",
+    },
+    { info: { type: "DH", size: 3072 }, group: "ffdhe3072" },
+    { info: { type: "DH", size: 8192 }, group: "ffdhe8192" },
+  ])("should read $info as $group", ({ info, group }) => {
+    // SAFETY: groupOf() calls only getEphemeralKeyInfo() of the socket.
+    const socket = {
+      getEphemeralKeyInfo: () => info,
+    } as unknown as Tls.TLSSocket;
+    expect(groupOf(socket)).toEqual(group);
+  });
+});
+
+describe("[Node.js] Settings check of the TLS key exchange test", () => {
+  type Settings = {
+    list: string[];
+    buffer: Buffer | string;
+    buffers: Buffer[];
+    keys: Array<{ pem: string }>;
+    minVersion?: string;
+    ecdhCurve?: string;
+    checkServerIdentity: unknown;
+  };
+  const certificate = () => Buffer.from("certificate");
+  it.each([
+    {
+      what: "an array that gets one more element",
+      change: (s: Settings) => s.list.push("h2"),
+      changed: ["list"],
+    },
+    {
+      what: "a Buffer with a changed byte",
+      change: (s: Settings) =>
+        Buffer.isBuffer(s.buffer) && s.buffer.fill(0, 0, 1),
+      changed: ["buffer"],
+    },
+    {
+      what: "a Buffer in an array with a changed byte",
+      change: (s: Settings) => s.buffers[1]?.fill(0, 0, 1),
+      changed: ["buffers"],
+    },
+    {
+      what: "a changed field of an object in an array",
+      change: (s: Settings) => s.keys.forEach((k) => (k.pem = "other")),
+      changed: ["keys"],
+    },
+    {
+      what: "a Buffer replaced with a string",
+      change: (s: Settings) => (s.buffer = "certificate"),
+      changed: ["buffer"],
+    },
+    {
+      what: "a new setting and a removed one",
+      change: (s: Settings) => {
+        s.ecdhCurve = "X25519";
+        delete s.minVersion;
+      },
+      changed: ["minVersion", "ecdhCurve"],
+    },
+    {
+      what: "a function replaced with another one",
+      change: (s: Settings) => (s.checkServerIdentity = () => undefined),
+      changed: ["checkServerIdentity"],
+    },
+    {
+      what: "equal copies of each value",
+      change: (s: Settings) => {
+        s.list = ["http/1.1"];
+        s.buffer = certificate();
+        s.buffers = [certificate(), certificate()];
+        s.keys = [{ pem: "key" }];
+      },
+      changed: [],
+    },
+    { what: "no change", change: () => {}, changed: [] },
+  ])("should name the settings with $what", ({ change, changed }) => {
+    const settings: Settings = {
+      list: ["http/1.1"],
+      buffer: certificate(),
+      buffers: [certificate(), certificate()],
+      keys: [{ pem: "key" }],
+      minVersion: "TLSv1.3",
+      checkServerIdentity: Tls.checkServerIdentity,
+    };
+    const before = copyOfSettings(settings);
+    change(settings);
+    expect(changedSettings(before, settings)).toEqual(changed);
+  });
+});
+
+describe("[Node.js] Cloud location of the TLS key exchange test", () => {
+  // The host names of Cloud services, public and private endpoints (see
+  // cloudOf()), and other host names. The test titles name no host, so that
+  // the output of the Cloud job has no host name.
+  it.each([
+    {
+      what: "an AWS service",
+      host: "abc123.us-east-2.aws.clickhouse.cloud",
+      location: "aws/us-east-2",
+    },
+    {
+      what: "a GCP service",
+      host: "abc123.us-central1.gcp.clickhouse.cloud",
+      location: "gcp/us-central1",
+    },
+    {
+      what: "an Azure service",
+      host: "abc123.westus3.azure.clickhouse.cloud",
+      location: "azure/westus3",
+    },
+    {
+      what: "an AWS private endpoint",
+      host: "abc123.eu-west-1.vpce.aws.clickhouse.cloud",
+      location: "aws/eu-west-1",
+    },
+    {
+      what: "a GCP private endpoint",
+      host: "abc123.europe-west4.p.gcp.clickhouse.cloud",
+      location: "gcp/europe-west4",
+    },
+    {
+      what: "an Azure private endpoint",
+      host: "abc123.eastus2.privatelink.azure.clickhouse.cloud",
+      location: "azure/eastus2",
+    },
+    {
+      what: "an upper-case name with a final dot",
+      host: "ABC123.AP-SOUTHEAST-1.AWS.CLICKHOUSE.CLOUD.",
+      location: "aws/ap-southeast-1",
+    },
+    { what: "localhost", host: "localhost", location: "unknown" },
+    { what: "an IP address", host: "127.0.0.1", location: "unknown" },
+    {
+      what: "a name with no service ID",
+      host: "us-east-2.aws.clickhouse.cloud",
+      location: "unknown",
+    },
+    {
+      what: "a name under another domain",
+      host: "abc123.us-east-2.aws.clickhouse.cloud.example.com",
+      location: "unknown",
+    },
+    {
+      what: "another domain",
+      host: "abc123.us-east-2.aws.example.com",
+      location: "unknown",
+    },
+  ])("should give $location for $what", ({ host, location }) => {
+    expect(cloudOf(host)).toEqual(location);
   });
 });
