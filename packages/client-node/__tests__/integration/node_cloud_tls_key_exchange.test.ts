@@ -3,11 +3,14 @@ import * as ChildProcess from "node:child_process";
 import * as DiagnosticsChannel from "node:diagnostics_channel";
 import { once } from "node:events";
 import * as Fs from "node:fs";
-import type Http from "node:http";
+import Http from "node:http";
 import Https from "node:https";
 import Net from "node:net";
+import * as Os from "node:os";
+import * as Path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import Tls from "node:tls";
+import * as Vm from "node:vm";
 import {
   ClickHouseLogLevel,
   createClient,
@@ -448,49 +451,112 @@ function isHybrid(group: string): boolean {
   return HybridGroups.includes(group);
 }
 
+// Function.prototype.toString of a new realm: a patch of
+// Function.prototype.toString in this realm cannot change what it gives.
+const RealmFunctionToString: (this: unknown) => string = Vm.runInNewContext(
+  "Function.prototype.toString",
+);
+
 // The source text of a function. A patch of a function (a wrapper, a
 // Proxy) has another source text.
 function sourceOf(f: unknown): string {
-  return Function.prototype.toString.call(f);
+  return RealmFunctionToString.call(f);
 }
 
-// The TLS settings of the process that change the connections of every
-// client: the tls.DEFAULT_* values, and the source text of the functions
-// that make the TLS connections of a client. The script of
-// newProcessTlsSettings() reads the same names.
-function processTlsSettings(): Record<string, unknown> {
+// The objects whose functions make the TLS connections of a client: the
+// modules, and the prototypes of their sockets, agents and requests. The
+// script of newProcessTlsSettings() has the same names and objects. A name
+// has no "_".
+function tlsFunctionHolders(): Record<string, object> {
+  return {
+    tls: Tls,
+    https: Https,
+    http: Http,
+    net: Net,
+    TLSSocket: Tls.TLSSocket.prototype,
+    Socket: Net.Socket.prototype,
+    HttpAgent: Http.Agent.prototype,
+    HttpsAgent: Https.Agent.prototype,
+    ClientRequest: Http.ClientRequest.prototype,
+    Function: Function.prototype,
+  };
+}
+
+// The tls.DEFAULT_* settings, which change the connections of every client.
+function tlsDefaults(): Record<string, string> {
   return {
     DEFAULT_ECDH_CURVE: Tls.DEFAULT_ECDH_CURVE,
     DEFAULT_MIN_VERSION: Tls.DEFAULT_MIN_VERSION,
     DEFAULT_MAX_VERSION: Tls.DEFAULT_MAX_VERSION,
     DEFAULT_CIPHERS: Tls.DEFAULT_CIPHERS,
-    tlsConnect: sourceOf(Tls.connect),
-    tlsCreateSecureContext: sourceOf(Tls.createSecureContext),
-    httpsAgentCreateConnection: sourceOf(
-      Https.Agent.prototype.createConnection,
-    ),
   };
 }
 
-// The settings of processTlsSettings() in a new Node.js process with the
-// options and the environment of this process: the values that this process
-// had when it started. The code of the modules that this file loads (the
-// client, the test setup) runs before this file, so the values that this
-// process has when the test starts are no reference.
+// The TLS settings of the process with the names of a reference (from
+// newProcessTlsSettings()): a tls.DEFAULT_* value, or the source text of a
+// function of tlsFunctionHolders(), with the name <holder>_<property>. A
+// name that this process does not have gives undefined. Only the names of
+// the reference are read: Node.js makes some properties of its modules when
+// they are first read (an import does it), so this process can have more.
+function processTlsSettings(
+  reference: Record<string, unknown>,
+): Record<string, unknown> {
+  const defaults = tlsDefaults();
+  const holders = tlsFunctionHolders();
+  return Object.fromEntries(
+    Object.keys(reference).map((name) => {
+      if (name in defaults) {
+        return [name, defaults[name]];
+      }
+      const split = name.indexOf("_");
+      const holder = split > 0 ? holders[name.slice(0, split)] : undefined;
+      const value: unknown =
+        holder === undefined
+          ? undefined
+          : Object.getOwnPropertyDescriptor(holder, name.slice(split + 1))
+              ?.value;
+      return [name, typeof value === "function" ? sourceOf(value) : undefined];
+    }),
+  );
+}
+
+// The tls.DEFAULT_* settings and the source text of each function of
+// tlsFunctionHolders() in a new Node.js process with the options and the
+// environment of this process: the values that this process had when it
+// started. The code of the modules that this file loads (the client, the
+// test setup) runs before this file, so the values that this process has
+// when the test starts are no reference.
 function newProcessTlsSettings(): Record<string, unknown> {
   const script = `
     const tls = require("node:tls");
     const https = require("node:https");
-    const sourceOf = (f) => Function.prototype.toString.call(f);
-    process.stdout.write(JSON.stringify({
+    const http = require("node:http");
+    const net = require("node:net");
+    const toString = require("node:vm").runInNewContext("Function.prototype.toString");
+    const settings = {
       DEFAULT_ECDH_CURVE: tls.DEFAULT_ECDH_CURVE,
       DEFAULT_MIN_VERSION: tls.DEFAULT_MIN_VERSION,
       DEFAULT_MAX_VERSION: tls.DEFAULT_MAX_VERSION,
       DEFAULT_CIPHERS: tls.DEFAULT_CIPHERS,
-      tlsConnect: sourceOf(tls.connect),
-      tlsCreateSecureContext: sourceOf(tls.createSecureContext),
-      httpsAgentCreateConnection: sourceOf(https.Agent.prototype.createConnection),
-    }));`;
+    };
+    const holders = {
+      tls, https, http, net,
+      TLSSocket: tls.TLSSocket.prototype,
+      Socket: net.Socket.prototype,
+      HttpAgent: http.Agent.prototype,
+      HttpsAgent: https.Agent.prototype,
+      ClientRequest: http.ClientRequest.prototype,
+      Function: Function.prototype,
+    };
+    for (const [holder, object] of Object.entries(holders)) {
+      for (const name of Object.getOwnPropertyNames(object)) {
+        const value = Object.getOwnPropertyDescriptor(object, name).value;
+        if (typeof value === "function") {
+          settings[holder + "_" + name] = toString.call(value);
+        }
+      }
+    }
+    process.stdout.write(JSON.stringify(settings));`;
   let parsed: unknown;
   try {
     parsed = JSON.parse(
@@ -500,28 +566,32 @@ function newProcessTlsSettings(): Record<string, unknown> {
         {
           encoding: "utf8",
           timeout: 10_000,
+          maxBuffer: 16 * 1024 * 1024,
           stdio: ["ignore", "pipe", "ignore"],
         },
       ),
     );
   } catch (error) {
+    if (error instanceof SyntaxError) {
+      throw new Error(
+        "Cannot read the TLS settings of a new Node.js process: its output is not JSON",
+      );
+    }
     // SAFETY: an error of execFileSync() has the exit status and the signal
-    // of the child; they are only printed. A JSON error has neither.
+    // of the child; they are only printed.
     const { status, signal } = (
       typeof error === "object" && error !== null ? error : {}
     ) as { status?: unknown; signal?: unknown };
     throw new Error(
       `Cannot read the TLS settings of a new Node.js process: ` +
-        `${error instanceof SyntaxError ? "its output is not JSON" : describeError(error)}` +
-        ` (exit status ${String(status)}, signal ${String(signal)})`,
+        `${describeError(error)} (exit status ${String(status)}, signal ${String(signal)})`,
     );
   }
   const settings: Record<string, unknown> =
     typeof parsed === "object" && parsed !== null ? { ...parsed } : {};
   if (
-    !Object.keys(processTlsSettings()).every(
-      (name) => typeof settings[name] === "string",
-    )
+    !Object.keys(tlsDefaults()).every((name) => name in settings) ||
+    !Object.values(settings).every((value) => typeof value === "string")
   ) {
     throw new Error(
       "A new Node.js process did not give a text for each TLS setting",
@@ -814,7 +884,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       initialProcessSettings = copyOfSettings(newProcessTlsSettings());
       const changedAtLoad = changedSettings(
         initialProcessSettings,
-        processTlsSettings(),
+        processTlsSettings(initialProcessSettings),
       );
       if (changedAtLoad.length > 0) {
         throw new Error(
@@ -1060,7 +1130,7 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
       ];
       const changedProcessSettings = changedSettings(
         initialProcessSettings,
-        processTlsSettings(),
+        processTlsSettings(initialProcessSettings),
       );
       for (const { socket, handshake } of connections) {
         if (handshake !== undefined) {
@@ -1626,13 +1696,9 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
 
   it("should find the TLS settings of a new Node.js process in this process", () => {
     // The client and the test setup are loaded: they did not change a TLS
-    // setting of the process.
-    expect(
-      changedSettings(
-        copyOfSettings(newProcessTlsSettings()),
-        processTlsSettings(),
-      ),
-    ).toEqual([]);
+    // setting of the process, or patch one of its functions.
+    const atStart = copyOfSettings(newProcessTlsSettings());
+    expect(changedSettings(atStart, processTlsSettings(atStart))).toEqual([]);
   });
 
   it("should read the TLS settings of a new Node.js process, not the current ones", () => {
@@ -1648,7 +1714,7 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
           ? "TLS_AES_256_GCM_SHA384"
           : "TLS_AES_128_GCM_SHA256";
       expect(changedSettings(atStart, newProcessTlsSettings())).toEqual([]);
-      expect(changedSettings(atStart, processTlsSettings())).toEqual([
+      expect(changedSettings(atStart, processTlsSettings(atStart))).toEqual([
         "DEFAULT_ECDH_CURVE",
         "DEFAULT_CIPHERS",
       ]);
@@ -1658,33 +1724,72 @@ describe("[Node.js] Settings check of the TLS key exchange test", () => {
     }
   });
 
-  it("should give the new Node.js process the environment of this process", () => {
+  it("should find a patch of a TLS function, also when Function.prototype.toString hides it", () => {
+    const atStart = copyOfSettings(newProcessTlsSettings());
+    const request = Https.request;
+    const toString = Function.prototype.toString;
+    const patched = function (this: unknown, ...args: unknown[]) {
+      return Reflect.apply(request, this, args);
+    };
+    try {
+      Reflect.set(Https, "request", patched);
+      // A toString() that gives the source text of the original function
+      // for the patch.
+      Function.prototype.toString = function (this: unknown) {
+        return Reflect.apply(toString, this === patched ? request : this, []);
+      };
+      expect(changedSettings(atStart, processTlsSettings(atStart))).toEqual([
+        "https_request",
+        "Function_toString",
+      ]);
+    } finally {
+      Function.prototype.toString = toString;
+      Reflect.set(Https, "request", request);
+    }
+  });
+
+  it("should give the new Node.js process the options and the environment of this process", () => {
     const atStart = newProcessTlsSettings();
-    // A cipher list that differs from the one at the start, as an option of
-    // NODE_OPTIONS (in place of one that it has already). The option does not
-    // conflict with the other TLS options of Node.js.
+    // Values that differ from the ones at the start, set by a module that
+    // the new process loads first: through NODE_OPTIONS, and through the
+    // options of this process. A module runs after the TLS options of
+    // Node.js, so these options do not change the values.
+    const ecdhCurve =
+      atStart["DEFAULT_ECDH_CURVE"] === "X25519" ? "prime256v1" : "X25519";
     const ciphers =
       atStart["DEFAULT_CIPHERS"] === "TLS_AES_128_GCM_SHA256"
         ? "TLS_AES_256_GCM_SHA384"
         : "TLS_AES_128_GCM_SHA256";
+    const directory = Fs.mkdtempSync(Path.join(Os.tmpdir(), "tls-settings-"));
     const nodeOptions = process.env["NODE_OPTIONS"];
+    const execArgv = process.execArgv;
     try {
-      process.env["NODE_OPTIONS"] = [
-        ...(nodeOptions ?? "")
-          .split(" ")
-          .filter(
-            (option) =>
-              option !== "" && !option.startsWith("--tls-cipher-list"),
-          ),
-        `--tls-cipher-list=${ciphers}`,
-      ].join(" ");
-      expect(newProcessTlsSettings()["DEFAULT_CIPHERS"]).toEqual(ciphers);
+      const throughEnvironment = Path.join(directory, "environment.cjs");
+      Fs.writeFileSync(
+        throughEnvironment,
+        `require("node:tls").DEFAULT_ECDH_CURVE = ${JSON.stringify(ecdhCurve)};\n`,
+      );
+      const throughOptions = Path.join(directory, "options.cjs");
+      Fs.writeFileSync(
+        throughOptions,
+        `require("node:tls").DEFAULT_CIPHERS = ${JSON.stringify(ciphers)};\n`,
+      );
+      process.env["NODE_OPTIONS"] =
+        `${nodeOptions ?? ""} --require ${JSON.stringify(throughEnvironment)}`.trim();
+      process.execArgv = [...execArgv, "--require", throughOptions];
+      const settings = newProcessTlsSettings();
+      expect({
+        ecdhCurve: settings["DEFAULT_ECDH_CURVE"],
+        ciphers: settings["DEFAULT_CIPHERS"],
+      }).toEqual({ ecdhCurve, ciphers });
     } finally {
+      process.execArgv = execArgv;
       if (nodeOptions === undefined) {
         delete process.env["NODE_OPTIONS"];
       } else {
         process.env["NODE_OPTIONS"] = nodeOptions;
       }
+      Fs.rmSync(directory, { recursive: true, force: true });
     }
   });
 });
