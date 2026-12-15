@@ -100,9 +100,9 @@ jobs:
 
       - name: Check the TLS key exchange test
         # The TLS key exchange test logs one TLS 1.3 handshake with a hybrid
-        # group. Node.js 22 cannot name the hybrid group: there it logs
-        # group=unknown, and one more handshake of a connection that offers
-        # only the hybrid group. This step fails when the test did not run (it
+        # group. Where Node.js cannot name the hybrid group (Node.js 22, older
+        # 24 and 26 releases), it logs group=unknown, and one more handshake of
+        # a connection that offers only the hybrid group. This step fails when the test did not run (it
         # was renamed, skipped or filtered out), logged another count (a
         # handshake was tried again), a handshake that is not TLS 1.3 or not
         # hybrid, or a Node.js release with no hybrid support. A classical
@@ -123,7 +123,7 @@ jobs:
             exit 0
           fi
           if printf '%s' "$lines" | grep -q 'hybrid_support=no'; then
-            echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support: the Cloud job needs a release that offers X25519MLKEM768."
+            echo "::error::The table of the test gives no hybrid post-quantum TLS support (hybrid_support=no) to the Node.js release of this job: the Cloud job needs a release that offers X25519MLKEM768. If the test failed with 'update the table', the table is wrong."
           else
             echo "::error::The TLS key exchange test logged $count TLS handshakes ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group). Expected 1 or 2, all TLS 1.3 with a hybrid or unknown group, at least 1 with a hybrid group."
           fi

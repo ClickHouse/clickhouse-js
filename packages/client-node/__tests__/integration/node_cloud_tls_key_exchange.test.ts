@@ -36,10 +36,12 @@ import { TestEnv, isOnEnv } from "@test/utils/test_env";
 // (strict=1: the hybrid check is always on):
 //   PQ-TLS protocol=https tls=<version> group=<group> hybrid_support=<yes|no:<reason>>
 //     stack=<Node.js and OpenSSL versions> cloud=<provider>/<region> strict=1
-// getEphemeralKeyInfo() gives the group. For a hybrid group, Node.js 24 and 26
-// give its name (type TLSGroup), but Node.js 22 gives an empty object: the
-// line then shows group=unknown, and the test makes one more connection that
-// offers only the hybrid group (a classical service refuses it).
+// getEphemeralKeyInfo() gives the group. For a hybrid group, newer Node.js
+// releases give its name (type TLSGroup, for example 24.24.0 and 26.15.0),
+// but Node.js 22 and older 24 and 26 releases give an empty object. They name
+// every classical group. With an empty object, the line shows group=unknown,
+// and the test makes one more connection that offers only the hybrid group
+// (a classical service refuses it).
 // The messages of this test never show a host name, the credentials or the
 // text of a server response.
 
@@ -246,8 +248,8 @@ const NoRetry = { retry: 0 };
 const WakeUpPeriodMs = 120_000;
 // The request timeout of the checked pings, when the service is awake. A
 // stalled handshake fails a ping after about twice this time, so that the
-// test fails in the Cloud job, not after it stops (Node.js 22 makes two
-// checked pings).
+// test fails in the Cloud job, not after it stops (with group=unknown, the
+// test makes two checked pings).
 const CheckTimeoutMs = 20_000;
 
 // TLS, certificate and DNS errors do not go away when the service wakes up.
@@ -579,8 +581,8 @@ describe.skipIf(!isOnEnv(TestEnv.Cloud))(
           ).toContain(handshake.group);
           return;
         }
-        // Node.js 22 gives no name for a hybrid group (see above). Thus one
-        // more connection offers only the hybrid group: a classical service
+        // This Node.js release gives no name for a hybrid group (see above).
+        // Thus one more connection offers only the hybrid group: a classical service
         // refuses it. A test-only agent; the client never sets the TLS
         // groups itself.
         agent = new Https.Agent({
