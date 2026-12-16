@@ -3,6 +3,7 @@ import { once } from "node:events";
 import * as fs from "node:fs";
 import Https from "node:https";
 import type { AddressInfo } from "node:net";
+import Tls from "node:tls";
 import { createClient, type ClickHouseClient } from "../../src";
 
 // A self-signed certificate for localhost and 127.0.0.1. To make a new one:
@@ -15,23 +16,23 @@ const cert = fs.readFileSync(`${certsPath}/localhost.crt`);
 const key = fs.readFileSync(`${certsPath}/localhost.key`);
 
 // The client does not set the TLS groups: it offers the default groups of the
-// OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
-// the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and 24.5+).
-// Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so the
-// test also skips on Bun.
+// TLS library of the runtime. OpenSSL 3.5 is the first OpenSSL release that
+// supports the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and
+// 24.5+). Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so
+// the test asks the TLS library: it refuses a group that it does not support.
 function noHybridGroupReason(): string | undefined {
-  const openssl = process.versions.openssl ?? "";
-  const [major = 0, minor = 0] = openssl
-    .split(".")
-    .map((part) => parseInt(part, 10));
-  if (major > 3 || (major === 3 && minor >= 5)) {
+  try {
+    Tls.createSecureContext({ ecdhCurve: "X25519MLKEM768" });
     return undefined;
+  } catch (err) {
+    const bun = process.versions["bun"];
+    const runtime =
+      bun !== undefined
+        ? `Bun ${bun}`
+        : `Node.js ${process.versions.node} with OpenSSL ${process.versions.openssl}`;
+    const cause = err instanceof Error ? err.message : String(err);
+    return `${runtime} does not support X25519MLKEM768 (${cause}), see #1358`;
   }
-  const runtime =
-    process.versions.bun !== undefined
-      ? `Bun ${process.versions.bun}`
-      : `Node.js ${process.versions.node}`;
-  return `X25519MLKEM768 needs OpenSSL 3.5 or later, found OpenSSL ${openssl} (${runtime})`;
 }
 
 describe("[Node.js] TLS 1.3 key exchange", () => {
@@ -54,7 +55,7 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     }
   });
 
-  // Node.js 22 cannot report the negotiated hybrid group
+  // Node.js 22 and Bun cannot report the negotiated hybrid group
   // (getEphemeralKeyInfo() returns {}). So the server accepts only TLS 1.3 and
   // X25519MLKEM768, and the handshake completes only if the client uses it.
   it("should use X25519MLKEM768 with a server that accepts only this group", async (ctx) => {

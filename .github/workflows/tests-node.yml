@@ -109,8 +109,9 @@ jobs:
         run: |
           npm install
 
-      - name: Check OpenSSL version for X25519MLKEM768
-        run: node -e "const [a, b] = process.versions.openssl.split('.').map(Number); if (a < 3 || (a === 3 && b < 5)) throw new Error('X25519MLKEM768 needs OpenSSL 3.5 or later, found OpenSSL ' + process.versions.openssl)"
+      - name: Check that Node.js supports X25519MLKEM768
+        run: |
+          node -e "try { require('node:tls').createSecureContext({ ecdhCurve: 'X25519MLKEM768' }) } catch (e) { throw new Error('OpenSSL ' + process.versions.openssl + ' does not support X25519MLKEM768: ' + e.message) }"
 
       - name: Run unit tests
         run: |
