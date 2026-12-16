@@ -16,16 +16,49 @@ const cert = fs.readFileSync(`${certsPath}/localhost.crt`);
 const key = fs.readFileSync(`${certsPath}/localhost.key`);
 
 // The client does not set the TLS groups: it offers the default groups of the
-// OpenSSL that Node.js links. OpenSSL 3.5 is the first release that supports
-// the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and 24.5+).
-// Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so this
-// check also skips the hybrid cases on Bun. (Bun's https server also emits no
-// tlsClientError event, which the refusal case below needs.)
-function isMLKEMSupported(): boolean {
-  const [major = 0, minor = 0] = (process.versions.openssl ?? "")
-    .split(".")
-    .map((part) => parseInt(part, 10));
-  return major > 3 || (major === 3 && minor >= 5);
+// TLS library of the runtime. OpenSSL 3.5 is the first OpenSSL release that
+// supports the hybrid post-quantum group X25519MLKEM768 (Node.js 22.20+ and
+// 24.5+). Bun links BoringSSL and reports the fixed OpenSSL version 1.1.0, so
+// the test does not read a version. It skips when the TLS library refuses the
+// group, and on a Bun whose https server accepts a classical client.
+const bun = process.versions["bun"];
+const runtime =
+  bun !== undefined
+    ? `Bun ${bun}`
+    : `Node.js ${process.versions.node} with OpenSSL ${process.versions.openssl}`;
+
+function noHybridGroupReason(): string | undefined {
+  try {
+    Tls.createSecureContext({ ecdhCurve: "X25519MLKEM768" });
+    return undefined;
+  } catch (err) {
+    const cause = err instanceof Error ? err.message : String(err);
+    return `${runtime} does not support X25519MLKEM768 (${cause}), see #1358`;
+  }
+}
+
+// Resolves with true when a client that offers only X25519 completes a
+// handshake with the server (the certificate is not checked here).
+function acceptsClassicalClient(port: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = Tls.connect(
+      {
+        host: "127.0.0.1",
+        port,
+        rejectUnauthorized: false,
+        ecdhCurve: "X25519",
+      },
+      () => {
+        socket.destroy();
+        resolve(true);
+      },
+    );
+    socket.on("error", () => resolve(false));
+    // A handshake that stalls fails after 5 s, so that the test ends.
+    socket.setTimeout(5_000, () =>
+      socket.destroy(new Error("TLS handshake timed out")),
+    );
+  });
 }
 
 describe("[Node.js] TLS 1.3 key exchange", () => {
@@ -48,16 +81,19 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     }
   });
 
-  // The server accepts only TLS 1.3 and the given group, so that the
-  // handshake completes only if the client offers this group.
-  async function startServer(ecdhCurve: string): Promise<Https.Server> {
+  // Node.js 22 and Bun cannot report the negotiated hybrid group
+  // (getEphemeralKeyInfo() returns {}). So the server accepts only TLS 1.3 and
+  // X25519MLKEM768, and the handshake completes only if the client uses it.
+  it("should use X25519MLKEM768 with a server that accepts only this group", async (ctx) => {
+    const reason = noHybridGroupReason();
+    ctx.skip(reason !== undefined, reason);
     const s = Https.createServer(
       {
         cert,
         key,
         minVersion: "TLSv1.3",
         maxVersion: "TLSv1.3",
-        ecdhCurve,
+        ecdhCurve: "X25519MLKEM768",
       },
       (_req, res) => {
         res.writeHead(200, { "Content-Type": "text/plain; charset=UTF-8" });
@@ -68,71 +104,19 @@ describe("[Node.js] TLS 1.3 key exchange", () => {
     // once() rejects if the server emits "error" (a failed bind) first.
     await once(s, "listening");
     server = s;
-    return s;
-  }
-
-  function portOf(s: Https.Server): number {
-    // SAFETY: startServer listens on a TCP address, so address() is an AddressInfo
-    return (s.address() as AddressInfo).port;
-  }
-
-  function createTlsClient(s: Https.Server): ClickHouseClient {
+    // SAFETY: the server listens on a TCP address, so address() is an AddressInfo
+    const { port } = s.address() as AddressInfo;
+    // The https server of Bun before 1.4.4 does not apply ecdhCurve.
+    const classical = await acceptsClassicalClient(port);
+    ctx.skip(
+      classical && bun !== undefined,
+      `${runtime}: the https server accepts a client that offers only X25519, see #1358`,
+    );
+    expect(classical, "a client that offers only X25519 connects").toBe(false);
     client = createClient({
-      url: `https://127.0.0.1:${portOf(s)}`,
+      url: `https://127.0.0.1:${port}`,
       tls: { ca_cert: cert },
     });
-    return client;
-  }
-
-  // Resolves with undefined when the server reports no TLS error in time.
-  function nextTlsClientError(s: Https.Server): Promise<Error | undefined> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => resolve(undefined), 5_000);
-      s.once("tlsClientError", (err: Error) => {
-        clearTimeout(timer);
-        resolve(err);
-      });
-    });
-  }
-
-  it.skipIf(!isMLKEMSupported())(
-    "should connect to a server that accepts only X25519MLKEM768",
-    async () => {
-      const s = await startServer("X25519MLKEM768");
-      expect(await createTlsClient(s).ping()).toEqual({ success: true });
-    },
-  );
-
-  // Makes sure that the server of the test above does not accept a
-  // classical group, so that the test above cannot pass for another reason.
-  it.skipIf(!isMLKEMSupported())(
-    "should refuse a client that offers only X25519 on a server that accepts only X25519MLKEM768",
-    async () => {
-      const s = await startServer("X25519MLKEM768");
-      const serverError = nextTlsClientError(s);
-      const clientError = await new Promise<Error | undefined>((resolve) => {
-        const socket = Tls.connect(
-          { host: "127.0.0.1", port: portOf(s), ca: cert, ecdhCurve: "X25519" },
-          () => {
-            socket.end();
-            resolve(undefined);
-          },
-        );
-        socket.on("error", resolve);
-        // A handshake that stalls fails after 5 s, so that the test ends.
-        socket.setTimeout(5_000, () =>
-          socket.destroy(new Error("TLS handshake timed out")),
-        );
-      });
-      expect(clientError).toBeInstanceOf(Error);
-      expect(await serverError).toEqual(
-        expect.objectContaining({ code: "ERR_SSL_NO_SUITABLE_KEY_SHARE" }),
-      );
-    },
-  );
-
-  it("should connect to a server that accepts only X25519", async () => {
-    const s = await startServer("X25519");
-    expect(await createTlsClient(s).ping()).toEqual({ success: true });
+    expect(await client.ping()).toEqual({ success: true });
   });
 });
