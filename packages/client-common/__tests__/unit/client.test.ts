@@ -28,6 +28,61 @@ function mockImpl(): any {
 }
 
 describe("client", () => {
+  it.each([
+    {
+      urlSession: "",
+      configSession: undefined,
+      requestSession: undefined,
+      expected: undefined,
+    },
+    {
+      urlSession: "",
+      configSession: "config",
+      requestSession: undefined,
+      expected: "config",
+    },
+    {
+      urlSession: "?session_id=url%2Bvalue",
+      configSession: undefined,
+      requestSession: undefined,
+      expected: "url+value",
+    },
+    {
+      urlSession: "?session_id=url",
+      configSession: "config",
+      requestSession: undefined,
+      expected: "url",
+    },
+    {
+      urlSession: "?session_id=url",
+      configSession: "config",
+      requestSession: "request",
+      expected: "request",
+    },
+  ])(
+    "uses session $expected with URL $urlSession, config $configSession, and request $requestSession",
+    async ({ urlSession, configSession, requestSession, expected }) => {
+      const command = vi.fn().mockResolvedValue({
+        query_id: "query",
+        response_headers: {},
+      });
+      const client = new ClickHouseClient({
+        url: "http://localhost/" + urlSession,
+        session_id: configSession,
+        impl: {
+          ...mockImpl(),
+          make_connection: () => ({ command }),
+        },
+      });
+
+      await client.command({ query: "SELECT 1", session_id: requestSession });
+
+      expect(command).toHaveBeenCalledWith(
+        expect.objectContaining({ session_id: expected }),
+      );
+    },
+  );
+
   it("createSimpleTestClient creates a client without requiring ClickHouse", async () => {
     // Imported from the side-effect-free `simple_client` module, so it does not
     // register the shared `beforeAll` test-env init and needs no ClickHouse.

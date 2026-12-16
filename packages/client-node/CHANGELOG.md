@@ -1,3 +1,11 @@
+# 1.26.1
+
+## Bug fixes
+
+- Fixed an issue where the client ignored the connection URL's `session_id`. The URL value now overrides the client option. A per-request `session_id` still takes precedence. ([#1253])
+
+[#1253]: https://github.com/ClickHouse/clickhouse-js/pull/1253
+
 # 1.26.0
 
 ## Migration Notes
