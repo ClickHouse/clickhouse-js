@@ -24,6 +24,34 @@ describe("writeTime", () => {
     ));
 });
 
+describe("parseTime", () => {
+  it("parses the largest Time, 999:59:59", async () =>
+    expect(encode(writeTime, parseTime("999:59:59"))).toEqual(
+      await query(
+        "SELECT CAST('999:59:59' AS Time) SETTINGS enable_time_time64_type = 1 FORMAT RowBinary",
+      ),
+    ));
+  it("parses the smallest Time, -999:59:59", async () =>
+    expect(encode(writeTime, parseTime("-999:59:59"))).toEqual(
+      await query(
+        "SELECT CAST('-999:59:59' AS Time) SETTINGS enable_time_time64_type = 1 FORMAT RowBinary",
+      ),
+    ));
+  it("rejects a time past 999:59:59", () =>
+    expect(() => parseTime("1000:00:00")).toThrow(RangeError));
+  it("rejects a time that would wrap in Int32", () =>
+    expect(() => parseTime("1193047:02:53")).toThrow(RangeError));
+  it("rejects a malformed time", () =>
+    expect(() => parseTime("12:3x:56")).toThrow(RangeError));
+  it.each([
+    "::",
+    "12:60:00",
+    "12:34:60",
+    "12:34:56:garbage",
+    "00:00:-4294967301",
+  ])("rejects %s", (text) => expect(() => parseTime(text)).toThrow(RangeError));
+});
+
 describe("writeTime64", () => {
   it("encodes Time64(3)", async () =>
     expect(encode(writeTime64, parseTime64("12:34:56.789", 3))).toEqual(

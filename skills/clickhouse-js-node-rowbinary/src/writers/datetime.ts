@@ -13,8 +13,8 @@ const MS_PER_DAY = 86_400_000;
  * PRECONDITION: a valid `Date` whose day count fits the `UInt16` range
  * (1970-01-01 … ~2149-06-06). Like every leaf writer (see `writeUVarint`) this
  * is not range-checked — an invalid or out-of-range `Date` (e.g. a pre-1970 one,
- * which belongs in {@link writeDate32}) is a programming error; the resulting
- * bytes are rejected server-side.
+ * which belongs in {@link writeDate32}) is a programming error. The server does
+ * not reject it: the day count wraps modulo 2^16 into a different valid `Date`.
  */
 export function writeDate(sink: Sink, value: Date): void {
   sink.view.setUint16(
@@ -31,7 +31,9 @@ export function writeDate(sink: Sink, value: Date): void {
  * correct (more negative) day rather than rounding toward the epoch.
  *
  * PRECONDITION: a valid `Date` whose day count fits `Int32`. Not range-checked
- * (as elsewhere) — an invalid `Date` is a programming error, rejected server-side.
+ * (as elsewhere) — an invalid `Date` is a programming error. The server does not
+ * reject it: a day count outside the `Date32` range is stored as is, one past
+ * `Int32` wraps modulo 2^32, and an invalid `Date` writes 0.
  */
 export function writeDate32(sink: Sink, value: Date): void {
   sink.view.setInt32(
@@ -49,7 +51,8 @@ export function writeDate32(sink: Sink, value: Date): void {
  *
  * PRECONDITION: a valid `Date` whose Unix-seconds fit the `UInt32` range
  * (1970-01-01 … 2106-02-07). Not range-checked (as elsewhere) — an invalid or
- * out-of-range `Date` is a programming error, rejected server-side.
+ * out-of-range `Date` is a programming error. The server does not reject it: the
+ * seconds wrap modulo 2^32 into a different valid `DateTime`.
  */
 export function writeDateTime(sink: Sink, value: Date): void {
   sink.view.setUint32(
