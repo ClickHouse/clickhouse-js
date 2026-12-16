@@ -9,7 +9,9 @@
 
 ## Bug fixes
 
-- `typeStringToReader` now throws `RowBinaryTypeError` for an `Enum8`, `Enum16` or `Enum` type whose elements the server rejects: an element that is not `'name' = number` or `'name'`, a mixed list of both forms after the first element, a value outside the range of the type, or a duplicate name or value. Valid Enum types compile as before. (Fixes #1309)
+- `typeStringToReader` now throws `RowBinaryTypeError` for an `Enum8`, `Enum16` or `Enum` type whose elements the server rejects: an element that is not `'name' = number` or `'name'`, a mixed list of both forms after the first element, a value outside the range of the type, or a duplicate name or value. Valid Enum types compile as before. ([#1387])
+
+[#1387]: https://github.com/ClickHouse/clickhouse-js/pull/1387
 
 ## Migration Notes
 
