@@ -36,7 +36,9 @@ export interface CompiledStream {
   /**
    * Reads the REST of the stream (all rows after the header) into an array.
    * Streaming-aware via {@link readRows}: on a partial trailing row it rewinds
-   * to the last complete row and returns what it has.
+   * to the last complete row and returns what it has. On a whole buffer, check
+   * `pos === buf.length` afterwards: a response cut inside a row reads the same
+   * way, with no error.
    */
   readRows: Reader<Row[]>;
 }
@@ -118,6 +120,7 @@ export function createTypeReaderCache(maxSize = 256): TypeReaderResolver {
  *   const s = new Cursor(buf);
  *   const { names, readRows } = compileRowBinaryWithNamesAndTypes(s);
  *   const rows = readRows(s);   // decode every remaining row
+ *   if (s.pos !== s.buf.length) throw new Error("response ended mid-row");
  *
  * Pass `resolveType` to reuse readers across calls — e.g. a shared
  * {@link createTypeReaderCache}. It defaults to {@link typeStringToReader}
