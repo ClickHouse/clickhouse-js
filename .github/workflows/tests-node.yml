@@ -109,6 +109,9 @@ jobs:
         run: |
           npm install
 
+      - name: Check OpenSSL version for X25519MLKEM768
+        run: node -e "const [a, b] = process.versions.openssl.split('.').map(Number); if (a < 3 || (a === 3 && b < 5)) throw new Error('X25519MLKEM768 needs OpenSSL 3.5 or later, found OpenSSL ' + process.versions.openssl)"
+
       - name: Run unit tests
         run: |
           npm run test:node:unit
