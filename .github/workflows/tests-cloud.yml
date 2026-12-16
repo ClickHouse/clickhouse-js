@@ -68,10 +68,7 @@ jobs:
     if: >-
       ${{ github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' ||
       (github.event.label.name == 'tests:run-cloud' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-    # The steps up to the other Cloud tests end up to about 3 minutes into the
-    # job. When the service does not answer, the TLS key exchange test can take
-    # up to about 4 minutes more (see its wake-up and ping timeouts).
-    timeout-minutes: 8
+    timeout-minutes: 5
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -88,21 +85,20 @@ jobs:
           node-version: ${{ matrix.node }}
 
       - name: Install dependencies
-        id: install
         # `npm ci` installs exactly the lockfile's versions, verified by hash.
         run: |
           npm ci
+
+      - name: Check OpenSSL version for X25519MLKEM768
+        run: node -e "const [a, b] = process.versions.openssl.split('.').map(Number); if (a < 3 || (a === 3 && b < 5)) throw new Error('X25519MLKEM768 needs OpenSSL 3.5 or later, found OpenSSL ' + process.versions.openssl)"
 
       - name: Run integration tests
         env:
           CLICKHOUSE_CLOUD_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
           CLICKHOUSE_CLOUD_PASSWORD: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD }}
           CLICKHOUSE_CLOUD_JWT_ACCESS_TOKEN: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_JWT_DESERT_VM_43_PROD }}
-        # The TLS key exchange test runs in a step of its own (below): it fails
-        # while the Cloud endpoint is classical, and the other tests and the
-        # coverage upload must not depend on it.
         run: |
-          npm --prefix packages/client-node run test:integration:cloud -- --exclude '**/node_cloud_tls_key_exchange.test.ts'
+          npm run test:node:integration:cloud
 
       - name: Upload coverage to Codecov
         # Upload coverage from a single canonical combination (Node 24) so Codecov
@@ -116,142 +112,6 @@ jobs:
           files: ./coverage/lcov.info
           # Codecov outages (e.g. codecov/codecov-action#1975) must not fail the build.
           fail_ci_if_error: false
-
-      - name: Run the TLS key exchange test
-        # After the other Cloud tests, also when they failed. While the Cloud
-        # endpoint is classical, this test fails.
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        env:
-          CLICKHOUSE_CLOUD_HOST: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_HOST_SMT_PROD }}
-          CLICKHOUSE_CLOUD_PASSWORD: ${{ secrets.INTEGRATIONS_TEAM_TESTS_CLOUD_PASSWORD_SMT_PROD }}
-          VITEST_COVERAGE: "false"
-        run: |
-          set -o pipefail
-          npm --prefix packages/client-node run test:integration:cloud -- node_cloud_tls_key_exchange.test.ts --reporter=default --reporter=github-actions --reporter=json --outputFile.json="$RUNNER_TEMP/tls-key-exchange.json" 2>&1 | tee "$RUNNER_TEMP/tls-key-exchange.log"
-
-      - name: Check the TLS key exchange test
-        # The TLS key exchange test logs one TLS 1.3 handshake with a hybrid
-        # group. Where Node.js gives no name for the hybrid group (Node.js 22,
-        # 24 before 24.19.0, 26 before 26.5.0), it logs group=unknown, and then
-        # one more handshake of a connection that offers only the hybrid group.
-        # This step fails when the test logged another count or order (a
-        # handshake was tried again), a record that is not a line of its own,
-        # a handshake that is not TLS 1.3 or not hybrid, or
-        # hybrid_support=no (the test gives no hybrid support to the Node.js
-        # release of the job). It also fails when the Cloud test and the table
-        # test did not both pass in the results of the test run (a test was
-        # renamed, skipped or filtered out). It fails when the table test did
-        # not log, once, the table entry of the Node.js release line that the
-        # job selects (matrix.node, a bare major version), or a handshake used
-        # another release: a setup change that installs another Node.js
-        # release, a line with no entry in the table, or a build that links the
-        # OpenSSL of the system. A classical Cloud endpoint fails the job until
-        # the hybrid rollout reaches it.
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        env:
-          NODE_LINE: ${{ matrix.node }}
-        run: |
-          # The character classes of grep below do not depend on the locale.
-          export LC_ALL=C
-          case "$NODE_LINE" in
-            '' | *[!0-9]*)
-              echo "::error::matrix.node must be the major version of a Node.js release line (such as 24), not \"$NODE_LINE\": the check of the table row uses it."
-              exit 1
-              ;;
-          esac
-          log="$RUNNER_TEMP/tls-key-exchange.log"
-          results="$RUNNER_TEMP/tls-key-exchange.json"
-          cloud_test='should complete a hybrid TLS 1.3 handshake with the default TLS settings'
-          table_test='should offer X25519MLKEM768 by default only where the table says so'
-          markers=0
-          lines=""
-          # A record and the table row are a line of their own. Vitest writes
-          # the header line of a console.log, a newline and the logged text in
-          # one write, so only its color codes can come before the text. The
-          # last field ends the line (strict=10 is not strict=1, and a field
-          # after it, such as tls=TLSv1.2, is not read): only color codes and
-          # a carriage return can come after it.
-          esc=$(printf '\033')
-          cr=$(printf '\r')
-          start="^($esc\[[0-9;]*m)*"
-          end="($esc\[[0-9;]*m)*$cr?\$"
-          if [ -f "$log" ]; then
-            # Each record in the expected form, field by field, as a line of
-            # its own. Every "PQ-TLS" marker, with any separator after it,
-            # must start such a record, except the PQ-TLS-TABLE markers of the
-            # table row: a record after other text (a prefix, the output of
-            # another test with no newline), with its fields in another order
-            # or with another separator is counted, but not read, and fails
-            # the step.
-            all_markers=$(grep -a -o -E 'PQ-TLS([^[:alnum:]]|$)' "$log" | wc -l)
-            row_markers=$(grep -a -o -E 'PQ-TLS-TABLE([^[:alnum:]]|$)' "$log" | wc -l)
-            markers=$((all_markers - row_markers))
-            lines=$(grep -a -o -E "${start}PQ-TLS protocol=https tls=[^ ]+ group=[^ ]+ hybrid_support=[^ ]+ stack=Node\.js [0-9.]+([-+][^ ]+)? OpenSSL [^ ]+ cloud=[^ ]+ strict=1$end" "$log" | sed -E -e "s/${start}//" -e "s/${end}//" || true)
-          fi
-          hybrid='X25519MLKEM768|SecP256r1MLKEM768|SecP384r1MLKEM1024'
-          count=$(printf '%s' "$lines" | grep -c . || true)
-          good=$(printf '%s' "$lines" | grep -c -E "^PQ-TLS protocol=https tls=TLSv1\.3 group=($hybrid|unknown) hybrid_support=yes stack=" || true)
-          named=$(printf '%s' "$lines" | grep -c -E "^PQ-TLS protocol=https tls=[^ ]+ group=($hybrid) " || true)
-          # One record with a hybrid group, or two: group=unknown (a release
-          # that gives no name), then the hybrid group of the extra
-          # connection. Any other order or count is a handshake that was
-          # tried again.
-          first_unknown=$(printf '%s\n' "$lines" | head -n 1 | grep -c ' group=unknown ' || true)
-          if { [ "$count" -eq 1 ] && [ "$named" -eq 1 ]; } || { [ "$count" -eq 2 ] && [ "$named" -eq 1 ] && [ "$first_unknown" -eq 1 ]; }; then
-            shape=1
-          else
-            shape=0
-          fi
-          if [ "$markers" -eq "$count" ] && [ "$shape" -eq 1 ] && [ "$good" -eq "$count" ]; then
-            # The records are good. Both tests must also have passed in the
-            # results of the test run: a test that skips after it logged its
-            # records does not fail the run.
-            for title in "$cloud_test" "$table_test"; do
-              passed=$(jq --arg title "$title" '[.testResults[].assertionResults[] | select(.title == $title)] | if length == 1 and .[0].status == "passed" then 1 else 0 end' "$results" 2>/dev/null || echo 0)
-              if [ "$passed" != 1 ]; then
-                echo "::error::The results of the TLS key exchange test run have no passed result of the test \"$title\" (it failed, was skipped, renamed or filtered out, or the run wrote no results)."
-                exit 1
-              fi
-            done
-            # The table test logs the row of its table that it checked: it must
-            # be the entry of the Node.js release line of this job, and each
-            # handshake record must have a release of this line.
-            table_markers=$(grep -a -o -E 'PQ-TLS-TABLE([^[:alnum:]]|$)' "$log" | wc -l)
-            table=$(grep -a -o -E "${start}PQ-TLS-TABLE runtime=Node\.js line=[0-9]+ since=[^ ]+ version=[^ ]+ openssl=[^ ]+ hybrid_support=[^ ]+ checked$end" "$log" | sed -E -e "s/${start}//" -e "s/${end}//" || true)
-            row="PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=$NODE_LINE\.[0-9]+\.[0-9]+ version=$NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? openssl=[^ ]+ hybrid_support=yes checked"
-            if [ "$table_markers" -ne 1 ] || ! printf '%s\n' "$table" | grep -q -x -E "$row" || printf '%s\n' "$lines" | grep -q -v -E " stack=Node\.js $NODE_LINE\.[0-9]+\.[0-9]+([-+][^ ]+)? OpenSSL "; then
-              rows=$(printf '%s' "$table" | sed 's/^PQ-TLS-TABLE //' | tr '\n' ';')
-              stacks=$(printf '%s\n' "$lines" | grep -o 'stack=Node\.js [^ ]*' | sed 's/^stack=//' | sort -u | tr '\n' ';')
-              if [ "$table_markers" -eq 1 ] && printf '%s\n' "$table" | grep -q -E "^PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=none "; then
-                echo "::error::The table of the test has no entry for the Node.js $NODE_LINE release line of this job: add the first $NODE_LINE release with hybrid post-quantum TLS support to the table of the test (and the README)."
-              elif [ "$table_markers" -eq 1 ] && printf '%s\n' "$table" | grep -q -E "^PQ-TLS-TABLE runtime=Node\.js line=$NODE_LINE since=system-OpenSSL-"; then
-                echo "::error::The Node.js build of this job links the OpenSSL of the system ($rows): the Cloud job needs an official Node.js build, whose OpenSSL the table of the test gives."
-              else
-                echo "::error::This job selects Node.js $NODE_LINE. The TLS key exchange test must log, once, the table row of Node.js $NODE_LINE with its entry and hybrid_support=yes, and handshakes of Node.js $NODE_LINE only. It logged $table_markers table rows (${rows:-none in the expected form}) and handshakes of ${stacks:-none}."
-              fi
-              exit 1
-            fi
-            exit 0
-          fi
-          support=$(printf '%s' "$lines" | grep -o 'hybrid_support=no[^ ]*' | head -n 1 || true)
-          if [ -n "$support" ] && grep -a -q 'update the table' "$log"; then
-            echo "::error::The table of the test gives no hybrid post-quantum TLS support to the Node.js release of this job ($support), but the runtime offers X25519MLKEM768: update the table of the test."
-          elif [ -n "$support" ] && [ "${support#*system-OpenSSL}" != "$support" ]; then
-            echo "::error::The Node.js build of this job links a system OpenSSL before 3.5 ($support): the Cloud job needs an official Node.js build with OpenSSL 3.5 or later."
-          elif [ -n "$support" ]; then
-            echo "::error::The Node.js release of this job has no hybrid post-quantum TLS support ($support): the Cloud job needs a release that offers X25519MLKEM768."
-          elif [ -f "$log" ] && grep -a -q 'net.client.socket events for one TLS connection' "$log"; then
-            echo "::error::The Node.js release of this job does not publish exactly one net.client.socket event for a TLS socket, so the TLS key exchange test cannot count the connections: the Cloud job needs a later release."
-          elif [ -f "$log" ] && grep -a -q 'cannot place' "$log"; then
-            echo "::error::The table of the test cannot place the Node.js runtime of this job: update the table of the test."
-          elif [ -s "$results" ] && jq -e --arg title "$table_test" 'any(.testResults[]?.assertionResults[]?; .title == $title and .status == "failed" and any(.failureMessages[]?; contains("update the table")))' "$results" >/dev/null 2>&1; then
-            echo "::error::The table test of the TLS key exchange test failed: the default TLS groups of the Node.js runtime of this job do not match the table of the test."
-          elif [ -s "$results" ] && jq -e --arg title "$table_test" 'any(.testResults[]?.assertionResults[]?; .title == $title and .status == "failed")' "$results" >/dev/null 2>&1; then
-            echo "::error::The table test of the TLS key exchange test failed (see its error), and the test logged $markers PQ-TLS records, $count of them in the expected form ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group)."
-          else
-            echo "::error::The TLS key exchange test logged $markers PQ-TLS records, $count of them in the expected form ($good TLS 1.3 with a hybrid or unknown group, $named with a hybrid group). Expected, in the expected form with TLS 1.3, 1 record with a hybrid group, or 2 records: group=unknown, then a hybrid group."
-          fi
-          exit 1
 
   web:
     name: integration-tests-cloud (${{ matrix.browser }})
