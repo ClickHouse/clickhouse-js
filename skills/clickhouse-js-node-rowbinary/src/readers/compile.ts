@@ -118,6 +118,7 @@ export function astToReader(node: Node): Reader<unknown> {
     case NodeKind.EnumDataType: {
       // Explicit-value enum: the wire value is the underlying int, which we
       // resolve to its NAME via the `'name' = value` pairs the type carries.
+      checkEnumValues(node);
       const map = enumNameMap(node);
       return node.name === "Enum16" ? readEnum16(map) : readEnum8(map);
     }
@@ -191,8 +192,10 @@ function dataTypeReader(node: Node): Reader<unknown> {
     // hand-written type string) has no names to resolve, so the reader falls
     // back to the stringified underlying int.
     case "Enum8":
+      checkEnumElements(node);
       return readEnum8(new Map());
     case "Enum16":
+      checkEnumElements(node);
       return readEnum16(new Map());
 
     default: {
@@ -248,6 +251,93 @@ function nestedReader(node: Node): Reader<unknown> {
     fields[child.name] = astToReader(child.data_type);
   }
   return readNested(fields);
+}
+
+/**
+ * Checks the values of an enum whose elements all have explicit numbers.
+ */
+function checkEnumValues(node: Node): void {
+  checkEnumMembers(
+    node.name,
+    node.values.map((ev) => [ev.name, ev.value] as const),
+  );
+}
+
+/**
+ * Checks the elements of an enum that the explicit-value parser did not take,
+ * such as `Enum8('a', 'b')` or `Enum8('a' = 1, 3)`. Each element is either a
+ * `'name'` string literal or a `'name' = number` pair, parsed as `equals`.
+ * Elements without a number get the numbers the server assigns: the element at
+ * position `i` gets `base + i`, where `base` is the number of the first
+ * element, or 1 when the first element has none.
+ */
+function checkEnumElements(node: Node): void {
+  const elements = node.arguments.map((arg) => {
+    if (arg.kind === NodeKind.Literal && arg.value_type === "String") {
+      return { name: arg.value, value: null, explicit: false };
+    }
+    if (arg.kind === NodeKind.Function && arg.name === "equals") {
+      const [name, value] = arg.arguments;
+      if (
+        arg.arguments.length === 2 &&
+        name!.kind === NodeKind.Literal &&
+        name!.value_type === "String" &&
+        value!.kind === NodeKind.Literal &&
+        (value!.value_type === "UInt64" || value!.value_type === "Int64")
+      ) {
+        return {
+          name: name!.value,
+          value: BigInt(value!.value),
+          explicit: true,
+        };
+      }
+    }
+    throw new RowBinaryTypeError(
+      `invalid ${node.name} element: expected 'name' = number or 'name'`,
+    );
+  });
+  // After the first element, the server wants all names or all 'name' = number.
+  const rest = elements.slice(1);
+  const restExplicit = rest.filter((e) => e.explicit).length;
+  if (restExplicit !== 0 && restExplicit !== rest.length) {
+    throw new RowBinaryTypeError(
+      `invalid ${node.name} elements: elements after the first must be all 'name' or all 'name' = number`,
+    );
+  }
+  const base = elements[0]?.value ?? 1n;
+  checkEnumMembers(
+    node.name,
+    elements.map((e, i) => [e.name, e.value ?? base + BigInt(i)] as const),
+  );
+}
+
+/** Rejects enum values outside the type's range and duplicate names or values. */
+function checkEnumMembers(
+  typeName: string,
+  members: ReadonlyArray<readonly [string, bigint]>,
+): void {
+  // A bare `Enum` is Enum16 when a value does not fit in Int8, so its limit is
+  // the Enum16 range. The type name can be lowercase, as in `enum8`.
+  const is8 = typeName.toLowerCase() === "enum8";
+  const min = is8 ? -128n : -32768n;
+  const max = is8 ? 127n : 32767n;
+  const names = new Set<string>();
+  const values = new Set<bigint>();
+  for (const [name, value] of members) {
+    if (value < min || value > max) {
+      throw new RowBinaryTypeError(
+        `value ${value} for ${typeName} element '${name}' is out of range`,
+      );
+    }
+    if (names.has(name)) {
+      throw new RowBinaryTypeError(`duplicate name in ${typeName}: '${name}'`);
+    }
+    if (values.has(value)) {
+      throw new RowBinaryTypeError(`duplicate value in ${typeName}: ${value}`);
+    }
+    names.add(name);
+    values.add(value);
+  }
 }
 
 /** Builds an enum's underlying-int -> name lookup from its `'name' = value` pairs. */
