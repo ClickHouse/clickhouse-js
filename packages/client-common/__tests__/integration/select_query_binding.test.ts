@@ -355,6 +355,46 @@ describe("select with query binding", () => {
     expect(response).toBe(`"['id']"\n`);
   });
 
+  it("binds a Uint8Array and a URL to String parameters as their text", async () => {
+    const rs = await client.query({
+      query:
+        "SELECT {buf: String} AS buf, {bytes: String} AS bytes, {url: String} AS url, {nested: Array(String)} AS nested",
+      format: "JSONEachRow",
+      query_params: {
+        buf: new TextEncoder().encode("co'n\tca\\t"),
+        bytes: new TextEncoder().encode("\uFEFF𝓯𝓸𝓸"),
+        url: new URL("https://example.com/a?b=1"),
+        nested: [new TextEncoder().encode("x"), new TextEncoder().encode("y")],
+      },
+    });
+
+    expect(await rs.json()).toEqual([
+      {
+        buf: "co'n\tca\\t",
+        bytes: "\uFEFF𝓯𝓸𝓸",
+        url: "https://example.com/a?b=1",
+        nested: ["x", "y"],
+      },
+    ]);
+  });
+
+  it("binds a Set and typed arrays to Array parameters", async () => {
+    const rs = await client.query({
+      query:
+        "SELECT {set: Array(String)} AS set, {ints: Array(Int32)} AS ints, {floats: Array(Float64)} AS floats",
+      format: "JSONEachRow",
+      query_params: {
+        set: new Set(["a", "b"]),
+        ints: new Int32Array([1, -2]),
+        floats: new Float64Array([0.5, 2]),
+      },
+    });
+
+    expect(await rs.json()).toEqual([
+      { set: ["a", "b"], ints: [1, -2], floats: [0.5, 2] },
+    ]);
+  });
+
   it("should accept non-ASCII symbols in a parameterized query", async () => {
     const rs = await client.query({
       query: "SELECT concat({str1: String},{str2: String})",
