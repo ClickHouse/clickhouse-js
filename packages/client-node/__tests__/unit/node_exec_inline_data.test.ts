@@ -78,6 +78,18 @@ describe("[Node.js] exec() with values", () => {
       "INSERT INTO t /* FORMAT TSV */ VALUES (1, 'it''s', 'a\\'b')",
     ],
     [
+      "INSERT INTO t SELECT values FROM input('values String') FORMAT Values ('a');",
+      "INSERT INTO t SELECT values FROM input('values String') FORMAT Values ('a')",
+    ],
+    [
+      "INSERT INTO t SELECT format FROM input('format String') FORMAT Values ('a');",
+      "INSERT INTO t SELECT format FROM input('format String') FORMAT Values ('a')",
+    ],
+    [
+      "INSERT INTO t VALUES /* first */ (1, 'a') -- next\n, (2, 'b') /* end */;",
+      "INSERT INTO t VALUES /* first */ (1, 'a') -- next\n, (2, 'b') /* end */",
+    ],
+    [
       "INSERT INTO t FORMAT Values (1, 'a');",
       "INSERT INTO t FORMAT Values (1, 'a')",
     ],
@@ -100,6 +112,7 @@ describe("[Node.js] exec() with values", () => {
     "INSERT INTO t (values) FORMAT TSV\n1\tabc;",
     "INSERT INTO t -- VALUES (1)\nFORMAT TSV\n1\tabc;",
     "INSERT INTO t FORMAT TSV\n1\t(abc);",
+    "INSERT INTO t SELECT format FROM input('format String') FORMAT TSV\nVALUES (1);",
   ])(
     "sends inline data after the format name as written: %j",
     async (query) => {

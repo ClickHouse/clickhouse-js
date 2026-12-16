@@ -772,13 +772,42 @@ function queryBeforeValues(query: string): string {
 }
 
 const IDENTIFIER = /[A-Za-z_][A-Za-z0-9_]*/y;
-const WHITESPACE = /\s*/y;
+
+// Keywords that can follow a column named `format` in a `SELECT`, such as
+// `SELECT format FROM input('format String')`. No data format has one of
+// these names, so `FORMAT` before them is not the format clause.
+const NOT_FORMAT_NAMES = new Set([
+  "AND",
+  "AS",
+  "ASC",
+  "BETWEEN",
+  "DESC",
+  "FROM",
+  "GLOBAL",
+  "GROUP",
+  "HAVING",
+  "ILIKE",
+  "IN",
+  "IS",
+  "JOIN",
+  "LIKE",
+  "LIMIT",
+  "NOT",
+  "OFFSET",
+  "OR",
+  "ORDER",
+  "SETTINGS",
+  "UNION",
+  "WHERE",
+  "WITH",
+]);
 
 // True when the statement holds inline data in the Values format: the
 // `VALUES` keyword (or `FORMAT Values`), then only tuples up to the end.
 // The scan skips comments, quoted strings and identifiers, and text inside
-// parentheses, such as a column list. It stops at another `FORMAT <name>`,
-// because the data after that clause is in that format.
+// parentheses, such as a column list. A `values` that is not followed by
+// tuples is a column name, and the scan continues. The scan stops at the
+// format clause `FORMAT <name>`, because the data after it is in that format.
 function endsWithValuesTuples(statement: string): boolean {
   let depth = 0;
   let i = 0;
@@ -810,17 +839,16 @@ function endsWithValuesTuples(statement: string): boolean {
       continue;
     }
     const word = match[0].toUpperCase();
-    if (word === "VALUES") {
-      return isTupleList(statement, i);
+    if (word === "VALUES" && isTupleList(statement, i)) {
+      return true;
     }
     if (word === "FORMAT") {
-      WHITESPACE.lastIndex = i;
-      WHITESPACE.exec(statement);
-      IDENTIFIER.lastIndex = WHITESPACE.lastIndex;
-      const format = IDENTIFIER.exec(statement);
-      if (format !== null && WHITESPACE.lastIndex > i) {
+      const nameStart = skipSpace(statement, i);
+      IDENTIFIER.lastIndex = nameStart;
+      const name = nameStart > i ? IDENTIFIER.exec(statement) : null;
+      if (name !== null && !NOT_FORMAT_NAMES.has(name[0].toUpperCase())) {
         return (
-          format[0].toUpperCase() === "VALUES" &&
+          name[0].toUpperCase() === "VALUES" &&
           isTupleList(statement, IDENTIFIER.lastIndex)
         );
       }
@@ -830,13 +858,11 @@ function endsWithValuesTuples(statement: string): boolean {
 }
 
 // True when the text from `start` to the end is one or more tuples,
-// separated by commas, such as ` (1, 'a'), (2, 'b')`.
+// separated by commas, such as ` (1, 'a'), (2, 'b')`. Whitespace and
+// comments can come between them.
 function isTupleList(text: string, start: number): boolean {
-  let i = start;
+  let i = skipSpace(text, start);
   for (;;) {
-    WHITESPACE.lastIndex = i;
-    WHITESPACE.exec(text);
-    i = WHITESPACE.lastIndex;
     if (text[i] !== "(") {
       return false;
     }
@@ -860,31 +886,54 @@ function isTupleList(text: string, start: number): boolean {
     if (depth !== 0) {
       return false;
     }
-    WHITESPACE.lastIndex = i;
-    WHITESPACE.exec(text);
-    i = WHITESPACE.lastIndex;
+    i = skipSpace(text, i);
     if (i === text.length) {
       return true;
     }
     if (text[i] !== ",") {
       return false;
     }
-    i++;
+    i = skipSpace(text, i + 1);
   }
+}
+
+const WHITESPACE = /\s*/y;
+
+// Returns the index after the whitespace and comments that start at `i`.
+function skipSpace(text: string, i: number): number {
+  for (;;) {
+    WHITESPACE.lastIndex = i;
+    WHITESPACE.exec(text);
+    const next = skipComment(text, WHITESPACE.lastIndex);
+    if (next === i) {
+      return i;
+    }
+    i = next;
+  }
+}
+
+// Returns the index after a comment that starts at `i`, or `i` when there
+// is none. An unclosed comment ends the text.
+function skipComment(text: string, i: number): number {
+  if (text[i] === "-" && text[i + 1] === "-") {
+    const end = text.indexOf("\n", i + 2);
+    return end === -1 ? text.length : end + 1;
+  }
+  if (text[i] === "/" && text[i + 1] === "*") {
+    const end = text.indexOf("*/", i + 2);
+    return end === -1 ? text.length : end + 2;
+  }
+  return i;
 }
 
 // Returns the index after a comment or a quoted string or identifier that
 // starts at `i`, or `i` when there is none. An unclosed one ends the text.
 function skipCommentOrQuoted(text: string, i: number): number {
+  const afterComment = skipComment(text, i);
+  if (afterComment !== i) {
+    return afterComment;
+  }
   const char = text[i];
-  if (char === "-" && text[i + 1] === "-") {
-    const end = text.indexOf("\n", i + 2);
-    return end === -1 ? text.length : end + 1;
-  }
-  if (char === "/" && text[i + 1] === "*") {
-    const end = text.indexOf("*/", i + 2);
-    return end === -1 ? text.length : end + 2;
-  }
   if (char === "'" || char === '"' || char === "`") {
     let j = i + 1;
     while (j < text.length) {
