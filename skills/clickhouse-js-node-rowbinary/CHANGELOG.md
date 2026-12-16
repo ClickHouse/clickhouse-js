@@ -7,6 +7,10 @@
 
 # 0.2.1
 
+## Bug fixes
+
+- `typeStringToReader` now throws `RowBinaryTypeError` when a numeric type argument of `FixedString`, `DateTime64`, `Time64`, `Decimal` or `Decimal32` to `Decimal256` is not an unsigned integer, or is outside the range the server accepts for that argument. Types with valid arguments compile as before. (Fixes #1291)
+
 ## Migration Notes
 
 - Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. ([#1124])
