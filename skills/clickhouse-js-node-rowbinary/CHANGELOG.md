@@ -9,7 +9,9 @@
 
 ## Bug fixes
 
-- `typeStringToReader` now throws `RowBinaryTypeError` when a numeric type argument of `FixedString`, `DateTime64`, `Time64`, `Decimal` or `Decimal32` to `Decimal256` is not an unsigned integer, or is outside the range the server accepts for that argument. Types with valid arguments compile as before. (Fixes #1291)
+- `typeStringToReader` now throws `RowBinaryTypeError` when a numeric type argument of `FixedString`, `DateTime64`, `Time64`, `Decimal` or `Decimal32` to `Decimal256` is not an unsigned integer, or is outside the range the server accepts for that argument. Types with valid arguments compile as before. ([#1388])
+
+[#1388]: https://github.com/ClickHouse/clickhouse-js/pull/1388
 
 ## Migration Notes
 
