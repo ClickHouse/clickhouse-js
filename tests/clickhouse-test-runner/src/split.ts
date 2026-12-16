@@ -5,6 +5,7 @@
 import {
   hasSignificantToken,
   heredocEnd,
+  identifierEnd,
   isWordChar,
   leadingKeyword,
   skipBlockComment,
@@ -13,6 +14,7 @@ import {
   skipWhitespace,
   skipWhitespaceAndComments,
   startsLineComment,
+  unicodeQuotedEnd,
   wordEnd,
 } from "./lexer.js";
 import { parseTestHint, type TestHint } from "./test-hint.js";
@@ -93,7 +95,7 @@ const CLAUSE_KEYWORDS = new Set(
   (
     "FROM WHERE PREWHERE AS AND OR NOT IN IS LIKE ILIKE BETWEEN GROUP ORDER LIMIT OFFSET " +
     "HAVING QUALIFY WINDOW UNION EXCEPT INTERSECT JOIN INNER LEFT RIGHT FULL CROSS ARRAY " +
-    "ON USING SETTINGS INTO ASC DESC NULLS COLLATE WITH THEN ELSE END WHEN OVER GLOBAL " +
+    "ON USING SETTINGS INTO ASC DESC ASCENDING DESCENDING NULLS COLLATE WITH THEN ELSE END WHEN OVER GLOBAL " +
     "DIV MOD REGEXP FINAL SAMPLE FILL TIES BY"
   ).split(" "),
 );
@@ -110,8 +112,11 @@ function topLevelWords(sql: string): string[] {
   const n = sql.length;
   while (i < n) {
     const c = sql.charAt(i);
+    const unicodeEnd = unicodeQuotedEnd(sql, i);
     if (c === "'" || c === '"' || c === "`") {
       i = skipQuoted(sql, i);
+    } else if (unicodeEnd > 0) {
+      i = unicodeEnd;
     } else if (startsLineComment(sql, i)) {
       i = skipLineComment(sql, i);
     } else if (sql.startsWith("/*", i)) {
@@ -126,7 +131,7 @@ function topLevelWords(sql: string): string[] {
       depth--;
       i++;
     } else if (isWordChar(c)) {
-      const j = wordEnd(sql, i);
+      const j = identifierEnd(sql, i);
       if (depth === 0) words.push(sql.slice(i, j));
       i = j;
     } else {
@@ -191,8 +196,11 @@ function scanStatementEnd(text: string, start: number): number {
   const n = text.length;
   while (i < n) {
     const c = text.charAt(i);
+    const unicodeEnd = unicodeQuotedEnd(text, i);
     if (c === "'" || c === '"' || c === "`") {
       i = skipQuoted(text, i);
+    } else if (unicodeEnd > 0) {
+      i = unicodeEnd;
     } else if (
       (c === "-" && text.startsWith("--", i)) ||
       (c === "/" && text.startsWith("//", i)) ||
@@ -213,7 +221,7 @@ function scanStatementEnd(text: string, start: number): number {
     } else if (c === ";" && parens <= 0) {
       return i;
     } else if (isWordChar(c)) {
-      const j = wordEnd(text, i);
+      const j = identifierEnd(text, i);
       if (
         parens <= 0 &&
         j - i === 6 &&

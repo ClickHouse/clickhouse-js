@@ -102,6 +102,46 @@ describe("splitStatements", () => {
       "SELECT 1;",
     ]);
   });
+
+  it("does not split at a ; in Unicode string or identifier quotes", () => {
+    expect(sqls("SELECT ‘;’ AS s;\nSELECT 2;")).toEqual([
+      "SELECT ‘;’ AS s;",
+      "SELECT 2;",
+    ]);
+    expect(sqls("SELECT ‘it's; ok’ AS s; SELECT 2;")).toEqual([
+      "SELECT ‘it's; ok’ AS s;",
+      "SELECT 2;",
+    ]);
+    expect(sqls("SELECT “a;b” FROM t; SELECT 2;")).toEqual([
+      "SELECT “a;b” FROM t;",
+      "SELECT 2;",
+    ]);
+  });
+
+  it("reads $ inside a bare identifier as part of it, not as a heredoc", () => {
+    expect(sqls("SELECT 1 AS cost$usd$, '$usd$' AS label;\nSELECT 2;")).toEqual(
+      ["SELECT 1 AS cost$usd$, '$usd$' AS label;", "SELECT 2;"],
+    );
+  });
+
+  it("does not treat ORDER BY format ASCENDING or DESCENDING as FORMAT inline data", () => {
+    expect(
+      sqls(
+        "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format DESCENDING;\nSELECT 2;",
+      ),
+    ).toEqual([
+      "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format DESCENDING;",
+      "SELECT 2;",
+    ]);
+    expect(
+      sqls(
+        "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format ASCENDING;\nSELECT 2;",
+      ),
+    ).toEqual([
+      "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format ASCENDING;",
+      "SELECT 2;",
+    ]);
+  });
 });
 
 describe("hints and echo of statements", () => {
