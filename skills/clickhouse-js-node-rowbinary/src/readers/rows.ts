@@ -35,9 +35,20 @@ import { NeedMoreData, type Reader } from "./core.js";
  *     committed = s.pos;                        // start of the straddling row
  *   }
  *
- * On a complete buffer no read starves, so the catch never runs. Errors other
- * than {@link NeedMoreData} are real decode faults and propagate. See also
- * `streamRowBatches`, the async driver built on this.
+ * WHOLE BUFFER: a response that a proxy or a dropped connection cut inside a
+ * row also comes back without an error, as the rows before the cut. The only
+ * difference is the cursor: a complete response is read to `buf.length`, a cut
+ * one stops at the start of the partial row. So after reading a whole response,
+ * check the cursor and fail on leftover bytes (`streamRowBatches` does the same
+ * at the end of a stream):
+ *
+ *   const rows = readRows(readRow)(s);
+ *   if (s.pos !== s.buf.length) {
+ *     throw new Error(`RowBinary response ended mid-row at byte ${s.pos}`);
+ *   }
+ *
+ * Errors other than {@link NeedMoreData} are real decode faults and propagate.
+ * See also `streamRowBatches`, the async driver built on this.
  */
 export function readRows<T>(readRow: Reader<T>): Reader<T[]> {
   return (state) => {

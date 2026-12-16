@@ -13,6 +13,9 @@ timing) to measure the speedup.
 To use one: find the example whose column types match your result, open its
 reader, and adapt it. `readRows(readXRow)` drives a row reader over a whole
 result; `streamRowBatches(chunks, readXRow)` drives it over a chunked HTTP stream.
+After `readRows` on a whole result, check that the cursor reached the end
+(`s.pos === s.buf.length`): a response cut inside a row returns the rows before
+the cut with no error, where `streamRowBatches` throws.
 
 | Example           | SQL schema (the trigger)                                                                                                                                                                                                      | Speedup             | Reader · Test                                                                                                                                   |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
