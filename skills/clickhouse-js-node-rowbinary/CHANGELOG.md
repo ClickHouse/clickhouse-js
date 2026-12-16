@@ -5,6 +5,15 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.2.2
+
+## Bug fixes
+
+- `readHeader` (and so `compileRowBinaryWithNamesAndTypes`) no longer sizes the column name and type arrays from the header's column count. A short or damaged reply that declared 2^25 columns allocated 256 MiB before reading the first name. ([#1286], [#1386])
+
+[#1286]: https://github.com/ClickHouse/clickhouse-js/issues/1286
+[#1386]: https://github.com/ClickHouse/clickhouse-js/pull/1386
+
 # 0.2.1
 
 ## Migration Notes
