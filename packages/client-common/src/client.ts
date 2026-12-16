@@ -774,14 +774,16 @@ function queryBeforeValues(query: string): string {
 const IDENTIFIER = /[A-Za-z_][A-Za-z0-9_]*/y;
 
 // Keywords that can follow a column named `format` in a `SELECT`, such as
-// `SELECT format FROM input('format String')`. No data format has one of
-// these names, so `FORMAT` before them is not the format clause.
+// `SELECT format FROM input('format String')` or `SELECT format FORMAT CSV`.
+// No data format has one of these names, so `FORMAT` before them is not
+// the format clause.
 const NOT_FORMAT_NAMES = new Set([
   "AND",
   "AS",
   "ASC",
   "BETWEEN",
   "DESC",
+  "FORMAT",
   "FROM",
   "GLOBAL",
   "GROUP",

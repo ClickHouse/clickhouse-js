@@ -86,6 +86,10 @@ describe("[Node.js] exec() with values", () => {
       "INSERT INTO t SELECT format FROM input('format String') FORMAT Values ('a')",
     ],
     [
+      "INSERT INTO t SELECT format FROM input('format String') WHERE format FORMAT Values ('a');",
+      "INSERT INTO t SELECT format FROM input('format String') WHERE format FORMAT Values ('a')",
+    ],
+    [
       "INSERT INTO t VALUES /* first */ (1, 'a') -- next\n, (2, 'b') /* end */;",
       "INSERT INTO t VALUES /* first */ (1, 'a') -- next\n, (2, 'b') /* end */",
     ],
