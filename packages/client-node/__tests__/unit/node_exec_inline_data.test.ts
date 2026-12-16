@@ -60,6 +60,27 @@ describe("[Node.js] exec() with values", () => {
       "INSERT INTO t SELECT * FROM input('s String') WHERE s != 'FORMAT CSV x' FORMAT CSV;",
       "INSERT INTO t SELECT * FROM input('s String') WHERE s != 'FORMAT CSV x' FORMAT CSV",
     ],
+    ["INSERT INTO t VALUES (1, 'a');", "INSERT INTO t VALUES (1, 'a')"],
+    [
+      "INSERT INTO t VALUES (1, 'a;'), (2, ')') ;;\n",
+      "INSERT INTO t VALUES (1, 'a;'), (2, ')')",
+    ],
+    [
+      "insert into t (id, `values`) values (1, ['x', 'y']);",
+      "insert into t (id, `values`) values (1, ['x', 'y'])",
+    ],
+    [
+      "INSERT INTO t (format, values) VALUES (1, 2);",
+      "INSERT INTO t (format, values) VALUES (1, 2)",
+    ],
+    [
+      "INSERT INTO t /* FORMAT TSV */ VALUES (1, 'it''s', 'a\\'b');",
+      "INSERT INTO t /* FORMAT TSV */ VALUES (1, 'it''s', 'a\\'b')",
+    ],
+    [
+      "INSERT INTO t FORMAT Values (1, 'a');",
+      "INSERT INTO t FORMAT Values (1, 'a')",
+    ],
   ])(
     "removes the semicolons that end the statement: %j",
     async (query, expected) => {
@@ -75,6 +96,10 @@ describe("[Node.js] exec() with values", () => {
     "INSERT INTO t /* FORMAT CSV */ FORMAT TSV\n1\tabc;",
     "INSERT INTO t FORMAT TSV\n1\tFORMAT CSV x;",
     'INSERT INTO t FORMAT CSV\n1,"FORMAT CSV"\n2,abc ',
+    "INSERT INTO t FORMAT TSV\nVALUES (1);",
+    "INSERT INTO t (values) FORMAT TSV\n1\tabc;",
+    "INSERT INTO t -- VALUES (1)\nFORMAT TSV\n1\tabc;",
+    "INSERT INTO t FORMAT TSV\n1\t(abc);",
   ])(
     "sends inline data after the format name as written: %j",
     async (query) => {

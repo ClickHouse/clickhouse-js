@@ -467,9 +467,9 @@ export class ClickHouseClient<Stream = unknown> {
     // The client sends the query as written, unless values follow it. Then,
     // the server reads the data directly after the statement
     // (`INSERT ... FORMAT CSV`) and rejects a `;` before the data. For this
-    // reason, the client removes trailing semicolons in that case. When the
-    // query itself holds rows after the format name, its end is data, and
-    // the client sends it as written.
+    // reason, the client removes trailing semicolons in that case, also after
+    // inline `VALUES` tuples. When the query itself holds rows after another
+    // format name, its end is data, and the client sends it as written.
     const query =
       values === undefined ? params.query : queryBeforeValues(params.query);
     const decompress_response_stream =
@@ -755,14 +755,150 @@ function getServerFormat(headers: ResponseHeaders): string | undefined {
 }
 
 // The statement ends at `FORMAT <name>` or `VALUES` when the data follows
-// in the request body. Anything else at the end is inline data, such as the
-// rows of `INSERT INTO t FORMAT TSV\n1\tabc;`, where a final `;` or space
-// belongs to the last value.
+// in the request body. Inline tuples after `VALUES`, such as
+// `INSERT INTO t VALUES (1, 'a');`, are in the Values format, where a string
+// value is always in quotes, so a final `;` ends the statement there too.
+// Anything else at the end is inline data, such as the rows of
+// `INSERT INTO t FORMAT TSV\n1\tabc;`, where a final `;` or space belongs to
+// the last value.
 const STATEMENT_ENDS_BEFORE_DATA = /\b(?:FORMAT\s+\w+|VALUES)$/i;
 
 function queryBeforeValues(query: string): string {
   const statement = removeTrailingSemi(query.trim()).trimEnd();
-  return STATEMENT_ENDS_BEFORE_DATA.test(statement) ? statement : query;
+  return STATEMENT_ENDS_BEFORE_DATA.test(statement) ||
+    endsWithValuesTuples(statement)
+    ? statement
+    : query;
+}
+
+const IDENTIFIER = /[A-Za-z_][A-Za-z0-9_]*/y;
+const WHITESPACE = /\s*/y;
+
+// True when the statement holds inline data in the Values format: the
+// `VALUES` keyword (or `FORMAT Values`), then only tuples up to the end.
+// The scan skips comments, quoted strings and identifiers, and text inside
+// parentheses, such as a column list. It stops at another `FORMAT <name>`,
+// because the data after that clause is in that format.
+function endsWithValuesTuples(statement: string): boolean {
+  let depth = 0;
+  let i = 0;
+  while (i < statement.length) {
+    const next = skipCommentOrQuoted(statement, i);
+    if (next !== i) {
+      i = next;
+      continue;
+    }
+    const char = statement[i];
+    if (char === "(") {
+      depth++;
+      i++;
+      continue;
+    }
+    if (char === ")") {
+      depth--;
+      i++;
+      continue;
+    }
+    IDENTIFIER.lastIndex = i;
+    const match = IDENTIFIER.exec(statement);
+    if (match === null) {
+      i++;
+      continue;
+    }
+    i = IDENTIFIER.lastIndex;
+    if (depth !== 0) {
+      continue;
+    }
+    const word = match[0].toUpperCase();
+    if (word === "VALUES") {
+      return isTupleList(statement, i);
+    }
+    if (word === "FORMAT") {
+      WHITESPACE.lastIndex = i;
+      WHITESPACE.exec(statement);
+      IDENTIFIER.lastIndex = WHITESPACE.lastIndex;
+      const format = IDENTIFIER.exec(statement);
+      if (format !== null && WHITESPACE.lastIndex > i) {
+        return (
+          format[0].toUpperCase() === "VALUES" &&
+          isTupleList(statement, IDENTIFIER.lastIndex)
+        );
+      }
+    }
+  }
+  return false;
+}
+
+// True when the text from `start` to the end is one or more tuples,
+// separated by commas, such as ` (1, 'a'), (2, 'b')`.
+function isTupleList(text: string, start: number): boolean {
+  let i = start;
+  for (;;) {
+    WHITESPACE.lastIndex = i;
+    WHITESPACE.exec(text);
+    i = WHITESPACE.lastIndex;
+    if (text[i] !== "(") {
+      return false;
+    }
+    let depth = 0;
+    while (i < text.length) {
+      const next = skipCommentOrQuoted(text, i);
+      if (next !== i) {
+        i = next;
+        continue;
+      }
+      if (text[i] === "(") {
+        depth++;
+      } else if (text[i] === ")") {
+        depth--;
+      }
+      i++;
+      if (depth === 0) {
+        break;
+      }
+    }
+    if (depth !== 0) {
+      return false;
+    }
+    WHITESPACE.lastIndex = i;
+    WHITESPACE.exec(text);
+    i = WHITESPACE.lastIndex;
+    if (i === text.length) {
+      return true;
+    }
+    if (text[i] !== ",") {
+      return false;
+    }
+    i++;
+  }
+}
+
+// Returns the index after a comment or a quoted string or identifier that
+// starts at `i`, or `i` when there is none. An unclosed one ends the text.
+function skipCommentOrQuoted(text: string, i: number): number {
+  const char = text[i];
+  if (char === "-" && text[i + 1] === "-") {
+    const end = text.indexOf("\n", i + 2);
+    return end === -1 ? text.length : end + 1;
+  }
+  if (char === "/" && text[i + 1] === "*") {
+    const end = text.indexOf("*/", i + 2);
+    return end === -1 ? text.length : end + 2;
+  }
+  if (char === "'" || char === '"' || char === "`") {
+    let j = i + 1;
+    while (j < text.length) {
+      if (text[j] === "\\") {
+        j += 2;
+      } else if (text[j] === char) {
+        return j + 1;
+      } else {
+        j++;
+      }
+    }
+    return text.length;
+  }
+  return i;
 }
 
 function removeTrailingSemi(query: string) {
