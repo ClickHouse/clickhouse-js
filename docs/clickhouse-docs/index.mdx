@@ -143,7 +143,7 @@ When creating a client instance, the following connection settings can be adjust
 | Setting                                                                    | Description                                                 | Default Value | See Also                                                                                             |
 |----------------------------------------------------------------------------|-------------------------------------------------------------|---------------|------------------------------------------------------------------------------------------------------|
 | **max_open_connections**?: number                                          | A maximum number of connected sockets to allow per host.    | `10`          | -                                                                                                    |
-| **tls**?: `{ **ca_cert**: Buffer, **cert**?: Buffer, **key**?: Buffer }`   | Configure TLS certificates.                                 | -             | [TLS docs](/integrations/language-clients/js/index#tls-certificates-nodejs-only)                                                     |
+| **tls**?: `{ **ca_cert**: Buffer, **cert**?: Buffer, **key**?: Buffer }`   | Configure TLS certificates. Needs an `https://` URL.        | -             | [TLS docs](/integrations/language-clients/js/index#tls-certificates-nodejs-only)                                                     |
 | **keep_alive**?: `{ **enabled**?: boolean, **idle_socket_ttl**?: number }` | -                                                           | -             | [Keep Alive docs](/integrations/language-clients/js/index#keep-alive-configuration-nodejs-only)                                      |
 | **http_agent**?: http.Agent \| https.Agent <br/><Badge color="green" icon="flask">Experimental</Badge>       | Custom HTTP agent for the client.                           | -             | [HTTP agent docs](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only)                           |
 | **set_basic_auth_header**?: boolean <br/><Badge color="green" icon="flask">Experimental</Badge>              | Set the `Authorization` header with basic auth credentials. | `true`        | [this setting usage in the HTTP agent docs](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) |
@@ -1133,6 +1133,9 @@ You can find the default Logger implementation [here](https://github.com/ClickHo
 Node.js client optionally supports both basic (Certificate Authority only)
 and mutual (Certificate Authority and client certificates) TLS.
 
+The `tls` option needs an `https://` URL. With an `http://` URL, the client ignores the `tls` option and connects in plain text.
+It sends the credentials and the data unencrypted, and it does not send a client certificate. The client gives no error or warning about the ignored option.
+
 Basic TLS configuration example, assuming that you have your certificates in `certs` folder
 and CA file name is `CA.pem`:
 
@@ -1199,7 +1202,10 @@ If one side does not support `X25519MLKEM768`, the connection uses a classical k
 A server that requires `X25519MLKEM768` refuses a client that has OpenSSL before 3.5: the request fails with an `EPROTO` error and the message `alert handshake failure`.
 For the server side, and for how to see the key exchange of a connection, see [Does ClickHouse use post-quantum cryptography?](https://clickhouse.com/docs/resources/support-center/knowledge-base/general-faqs/post-quantum-cryptography).
 
-A [custom HTTPS agent](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) with the `ecdhCurve` option offers only the groups in that option: the option replaces the default list. To keep post-quantum TLS, include `X25519MLKEM768` in it.
+A [custom HTTPS agent](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) with the `ecdhCurve` option offers only the groups in that option: the option replaces the default list. Include `X25519MLKEM768` to keep the post-quantum key exchange.
+To also connect to a server without it, include the classical groups that the server supports, for example `X25519`, `P-256` and `P-384`: `ecdhCurve: 'X25519MLKEM768:X25519:P-256:P-384'`.
+A list that has no group that the server supports fails with an `EPROTO` error and the message `alert handshake failure`.
+OpenSSL before 3.5 does not know `X25519MLKEM768`: on such a runtime, each request with `X25519MLKEM768` in the list fails with `Failed to set ECDH curve` (`ERR_CRYPTO_OPERATION_FAILED`).
 Of the hybrid groups, Node.js offers only `X25519MLKEM768` by default. For a server that requires another hybrid group, for example `SecP384r1MLKEM1024`, set `ecdhCurve` to a list with that group and the default groups that you need, for example `SecP384r1MLKEM1024:X25519MLKEM768:X25519:P-256:P-384`.
 
 ### Keep-alive configuration (Node.js only) {#keep-alive-configuration-nodejs-only}
