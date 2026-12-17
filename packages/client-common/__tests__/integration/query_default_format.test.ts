@@ -150,14 +150,17 @@ describe("query() with default_format", () => {
     it.each(Object.keys(formats) as DataFormat[])(
       "is parsed for %s",
       async (format) => {
-        const error = await client.query({ query: `selec 'a"b'`, format }).then(
+        // The `"` is in a quoted identifier, not in a string literal: since
+        // 27.1 (ClickHouse/ClickHouse#136758), a syntax-error message writes
+        // each string literal of the query as '[HIDDEN]'.
+        const error = await client.query({ query: 'selec `a"b`', format }).then(
           () => undefined,
           (err: unknown) => err,
         );
         expect(error).toBeInstanceOf(ClickHouseError);
         expect(error).toMatchObject({ code: "62", type: "SYNTAX_ERROR" });
         // no JSON escaping, whichever way the server wrote the error
-        expect((error as ClickHouseError).message).toContain(`'a"b'`);
+        expect((error as ClickHouseError).message).toContain('`a"b`');
         expect((error as ClickHouseError).message).not.toContain('\\"');
       },
     );
