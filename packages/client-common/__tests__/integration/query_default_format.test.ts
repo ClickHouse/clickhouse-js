@@ -147,23 +147,36 @@ describe("query() with default_format", () => {
       Parquet: true,
     };
 
-    it.each(Object.keys(formats) as DataFormat[])(
-      "is parsed for %s",
-      async (format) => {
-        // The `"` is in a quoted identifier, not in a string literal: since
-        // 27.1 (ClickHouse/ClickHouse#136758), a syntax-error message writes
-        // each string literal of the query as '[HIDDEN]'.
-        const error = await client.query({ query: 'selec `a"b`', format }).then(
-          () => undefined,
-          (err: unknown) => err,
-        );
-        expect(error).toBeInstanceOf(ClickHouseError);
-        expect(error).toMatchObject({ code: "62", type: "SYNTAX_ERROR" });
-        // no JSON escaping, whichever way the server wrote the error
-        expect((error as ClickHouseError).message).toContain('`a"b`');
-        expect((error as ClickHouseError).message).not.toContain('\\"');
-      },
-    );
+    // Since 25.11, http_write_exception_in_output_format is 0 by default, and
+    // the server reports this error as plain text. With the setting at 1,
+    // most JSON-family formats report it as JSON.
+    describe.each([
+      ["the default settings", {}],
+      [
+        "http_write_exception_in_output_format",
+        { http_write_exception_in_output_format: 1 },
+      ],
+    ])("with %s", (_, clickhouse_settings) => {
+      it.each(Object.keys(formats) as DataFormat[])(
+        "is parsed for %s",
+        async (format) => {
+          // The `"` is in a quoted identifier, not in a string literal: since
+          // 27.1 (ClickHouse/ClickHouse#136758), a syntax-error message writes
+          // each string literal of the query as '[HIDDEN]'.
+          const error = await client
+            .query({ query: 'selec `a"b`', format, clickhouse_settings })
+            .then(
+              () => undefined,
+              (err: unknown) => err,
+            );
+          expect(error).toBeInstanceOf(ClickHouseError);
+          expect(error).toMatchObject({ code: "62", type: "SYNTAX_ERROR" });
+          // no JSON escaping, whichever way the server wrote the error
+          expect((error as ClickHouseError).message).toContain('`a"b`');
+          expect((error as ClickHouseError).message).not.toContain('\\"');
+        },
+      );
+    });
   });
 
   describe("command() and exec() send the SQL as written", () => {
