@@ -106,3 +106,36 @@ describe("[Node.js] insert from an object-mode stream with non-ASCII text", () =
     }
   });
 });
+
+describe("[Node.js] insert from a raw format stream of non-ASCII strings", () => {
+  // The same Node.js bug as above. A stream that is not in object mode emits
+  // strings when it has an encoding, for example
+  // `fs.createReadStream(path, "utf8")`.
+  it.each([
+    ["two-byte characters", "ééééé"],
+    ["CJK characters and an emoji", "日本語テキスト😀"],
+  ])("should send all rows with %s", { timeout: 15_000 }, async (_, text) => {
+    const lines = Array.from(
+      { length: 10_000 },
+      (_, i) => `${i},"${text}-${i}"\n`,
+    );
+    const sink = await startSink();
+    const client = createSimpleNodeTestClient({
+      url: sink.url,
+      request_timeout: 5_000,
+    });
+    try {
+      await client.insert({
+        table: "t",
+        values: Stream.Readable.from(lines, {
+          objectMode: false,
+        }).setEncoding("utf8"),
+        format: "CSV",
+      });
+      expect(await sink.body).toBe(lines.join(""));
+    } finally {
+      await client.close();
+      await sink.close();
+    }
+  });
+});

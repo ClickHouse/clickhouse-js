@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
 import type {
   DataFormat,
@@ -99,6 +99,53 @@ describe("[Node.js] ValuesEncoder", () => {
           values,
         );
       });
+    });
+
+    // An http.ClientRequest that gets non-ASCII strings can stop on some
+    // Node.js releases (nodejs/node#66781), so the request must get Buffers.
+    it("should send Buffers for a raw format stream that has an encoding", async () => {
+      const lines = ["1,é\n", "2,日本語😀\n"];
+      for (const format of rawFormats) {
+        const values = Stream.Readable.from(lines, {
+          objectMode: false,
+        }).setEncoding("utf8");
+        const result = encoder.encodeValues(values, format as DataFormat);
+        const chunks: unknown[] = [];
+        for await (const chunk of result) {
+          chunks.push(chunk);
+        }
+        expect(chunks.length).toBeGreaterThan(0);
+        expect(chunks.every((chunk) => Buffer.isBuffer(chunk))).toBe(true);
+        expect(Buffer.concat(chunks as Buffer[]).toString()).toBe(
+          lines.join(""),
+        );
+      }
+    });
+
+    it("should give the error of a raw format stream that has an encoding to the reader and not log it", async () => {
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => {});
+      try {
+        const sourceError = new Error("source failed");
+        const values = new Stream.Readable({
+          objectMode: false,
+          read() {
+            this.destroy(sourceError);
+          },
+        }).setEncoding("utf8");
+        const result = encoder.encodeValues(values, "CSV");
+        await expect(
+          (async () => {
+            for await (const _ of result) {
+              // no data comes before the error
+            }
+          })(),
+        ).rejects.toBe(sourceError);
+        expect(consoleError).not.toHaveBeenCalled();
+      } finally {
+        consoleError.mockRestore();
+      }
     });
 
     it("should encode JSON streams per line", async () => {
