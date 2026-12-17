@@ -157,4 +157,65 @@ describe("parseDataType", () => {
     expect(() => JSON.parse(out)).not.toThrow();
     expect(out).toContain('"value": 1e3');
   });
+
+  it("accepts hex and binary string literals", () => {
+    expect(json("Enum8(x'61' = 5, 'b' = 6)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "a", value: 5 },
+        { name: "b", value: 6 },
+      ],
+    });
+    expect(json("Enum8(b'01100001' = 5, 'b' = 6)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "a", value: 5 },
+        { name: "b", value: 6 },
+      ],
+    });
+    expect(json("DateTime(x'555443')")).toEqual({
+      type: "DataType",
+      name: "DateTime",
+      arguments: [{ type: "Literal", value_type: "String", value: "UTC" }],
+    });
+  });
+
+  it("accepts hex, binary, underscored, and explicitly signed integer literals", () => {
+    const cases: Array<[string, number, string]> = [
+      ["FixedString(0x10)", 16, "UInt64"],
+      ["Decimal(0x9, 2)", 9, "UInt64"],
+      ["Enum8('a' = 0b101, 'b' = 6)", 5, "UInt64"],
+      ["Enum8('a' = 1_0, 'b' = 6)", 10, "UInt64"],
+      ["Enum8('a' = +5, 'b' = 6)", 5, "UInt64"],
+      ["Enum8('a' = -0x5, 'b' = 6)", -5, "Int64"],
+    ];
+
+    for (const [typeStr, expectedValue, valueType] of cases) {
+      const result = json(typeStr) as {
+        arguments?: Array<{ value: string; value_type: string }>;
+        values?: Array<{ name: string; value: number }>;
+      };
+      if (result.values) {
+        expect(Number(result.values[0]!.value)).toBe(expectedValue);
+      } else {
+        expect(result.arguments![0]!.value).toBe(String(expectedValue));
+        expect(result.arguments![0]!.value_type).toBe(valueType);
+      }
+    }
+  });
+
+  it("rejects malformed prefixed literals", () => {
+    for (const typeStr of [
+      "Enum8(x'6' = 5)",
+      "FixedString(0x)",
+      "FixedString(0b)",
+      "Enum8(b'0110000' = 5)",
+    ]) {
+      const r = parseDataType(typeStr);
+      expect(r.ok(), `expected ${typeStr} to be rejected`).toBe(false);
+      expect(r.error!.message.length > 0).toBeTruthy();
+    }
+  });
 });
