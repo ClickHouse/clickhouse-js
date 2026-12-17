@@ -8,6 +8,7 @@ import { ClickHouseLogLevel, LogWriter } from "@clickhouse/client-common";
 import { TestLogger } from "../../../client-common/__tests__/utils/test_logger";
 import { Buffer } from "buffer";
 import http from "http";
+import https from "https";
 import Zlib from "zlib";
 import type { NodeClickHouseClientConfigOptions } from "../../src/config";
 import { NodeConfigImpl } from "../../src/config";
@@ -187,6 +188,67 @@ describe("[Node.js] Config implementation details", () => {
           }),
         ).not.toThrow();
       });
+    });
+
+    describe("tls cert and key check", () => {
+      const ca_cert = Buffer.from("my_ca_cert");
+      const cert = Buffer.from("my_cert");
+      const key = Buffer.from("my_key");
+      const httpsParams: ConnectionParams = {
+        ...params,
+        url: new URL("https://localhost:8443"),
+      };
+
+      it.each([
+        {
+          name: "tls.cert without tls.key",
+          tls: { ca_cert, cert },
+          error: "tls.cert is set but tls.key is not.",
+        },
+        {
+          name: "tls.key without tls.cert",
+          tls: { ca_cert, key },
+          error: "tls.key is set but tls.cert is not.",
+        },
+        {
+          name: "tls.cert with an undefined tls.key",
+          tls: { ca_cert, cert, key: undefined },
+          error: "tls.cert is set but tls.key is not.",
+        },
+        {
+          name: "tls.key with an undefined tls.cert",
+          tls: { ca_cert, cert: undefined, key },
+          error: "tls.key is set but tls.cert is not.",
+        },
+      ])("throws on $name", ({ tls, error }) => {
+        expect(() =>
+          NodeConfigImpl.make_connection({ tls } as any, httpsParams),
+        ).toThrow(error);
+      });
+
+      it.each([
+        {
+          name: "an http_agent",
+          http_agent: new https.Agent(),
+          connectionParams: httpsParams,
+        },
+        {
+          name: "an http:// URL",
+          http_agent: undefined,
+          connectionParams: params,
+        },
+      ])(
+        "does not throw with $name, as tls is not used",
+        ({ http_agent, connectionParams }) => {
+          const tls = { ca_cert, key };
+          expect(() =>
+            NodeConfigImpl.make_connection(
+              { tls, http_agent } as any,
+              connectionParams,
+            ),
+          ).not.toThrow();
+        },
+      );
     });
 
     it("should create a connection with default KeepAlive settings", async () => {
