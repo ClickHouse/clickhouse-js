@@ -91,7 +91,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -137,7 +138,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
         clickhouse: [head, latest]
         log_level: [undefined, TRACE]
         include:
@@ -206,7 +208,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
         clickhouse: [head, latest]
 
     steps:
