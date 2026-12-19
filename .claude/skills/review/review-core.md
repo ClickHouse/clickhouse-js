@@ -395,7 +395,7 @@ chromium`.
 - `npm install` can change `package-lock.json`; `npm ci` does not. Do not
   restore a lockfile with `git checkout`: the change under review can have
   lockfile edits on purpose.
-- Other Node.js versions: the `node:22`, `node:24-slim` and `node:26-slim`
+- Other Node.js versions: the `node:22`, `node:24-slim` and `node:26.15.1-slim`
   images with `docker run --rm --network host` (then `127.0.0.1:8123` is the
   local server). A `node_modules` folder of macOS does not work in a Linux
   container: run `npm ci` in a copy of the checkout, or bundle a script with

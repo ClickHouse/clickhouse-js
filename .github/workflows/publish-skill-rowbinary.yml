@@ -132,7 +132,8 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
     env:
       PUBLISHED_VERSION: ${{ needs.publish.outputs.version }}
     steps:
