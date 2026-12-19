@@ -74,6 +74,43 @@ export function identifierEnd(text: string, i: number): number {
   return j;
 }
 
+/**
+ * The end offset of the numeric token that starts at `i`, including decimal
+ * digits and an exponent (`1.e3`). A following `$` starts a heredoc.
+ */
+export function numberEnd(text: string, i: number): number {
+  const isDigit = (c: string): boolean => c >= "0" && c <= "9";
+  const n = text.length;
+  let j = i;
+  if (text.charAt(j) === "0" && j + 1 < n) {
+    const next = text.charAt(j + 1).toLowerCase();
+    if (next === "x") {
+      j += 2;
+      while (j < n && /[0-9a-fA-F]/.test(text.charAt(j))) j++;
+      return j;
+    }
+    if (next === "b") {
+      j += 2;
+      while (j < n && (text.charAt(j) === "0" || text.charAt(j) === "1")) j++;
+      return j;
+    }
+  }
+  while (j < n && isDigit(text.charAt(j))) j++;
+  if (j < n && text.charAt(j) === ".") {
+    j++;
+    while (j < n && isDigit(text.charAt(j))) j++;
+  }
+  if (j < n && (text.charAt(j) === "e" || text.charAt(j) === "E")) {
+    let k = j + 1;
+    if (k < n && (text.charAt(k) === "+" || text.charAt(k) === "-")) k++;
+    if (k < n && isDigit(text.charAt(k))) {
+      j = k + 1;
+      while (j < n && isDigit(text.charAt(j))) j++;
+    }
+  }
+  return j;
+}
+
 /** The closing quote of each Unicode quote: strings ‘…’, identifiers “…”. */
 const UNICODE_CLOSING_QUOTE = new Map([
   ["‘", "’"],

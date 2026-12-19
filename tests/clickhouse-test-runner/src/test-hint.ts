@@ -16,6 +16,7 @@ import {
   isIdentifierStart,
   isSpace,
   isWordChar,
+  numberEnd,
   skipBlockComment,
   skipLineComment,
   skipQuoted,
@@ -170,9 +171,9 @@ export function parseTestHint(full: string): TestHint {
       i = identifierEnd(full, i);
       continue;
     } else if (isWordChar(c)) {
-      // A number: consume its digits, but leave a following `$` for heredocEnd.
+      // A number: consume decimal and exponent parts, but leave a following `$` for heredocEnd.
       leading = false;
-      i = identifierEnd(full, i);
+      i = numberEnd(full, i);
       continue;
     } else if (c === "$") {
       leading = false;

@@ -6,8 +6,10 @@ import {
   hasSignificantToken,
   heredocEnd,
   identifierEnd,
+  isIdentifierStart,
   isWordChar,
   leadingKeyword,
+  numberEnd,
   skipBlockComment,
   skipLineComment,
   skipQuoted,
@@ -131,7 +133,9 @@ function topLevelWords(sql: string): string[] {
       depth--;
       i++;
     } else if (isWordChar(c)) {
-      const j = identifierEnd(sql, i);
+      const j = isIdentifierStart(c)
+        ? identifierEnd(sql, i)
+        : numberEnd(sql, i);
       if (depth === 0) words.push(sql.slice(i, j));
       i = j;
     } else {
@@ -221,7 +225,9 @@ function scanStatementEnd(text: string, start: number): number {
     } else if (c === ";" && parens <= 0) {
       return i;
     } else if (isWordChar(c)) {
-      const j = identifierEnd(text, i);
+      const j = isIdentifierStart(c)
+        ? identifierEnd(text, i)
+        : numberEnd(text, i);
       if (
         parens <= 0 &&
         j - i === 6 &&

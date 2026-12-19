@@ -132,6 +132,18 @@ describe("splitStatements", () => {
     expect(st[0]?.hint.serverErrors).toEqual([62]);
   });
 
+  it("consumes decimal and exponent parts before checking for a heredoc", () => {
+    for (const number of ["1.e3", "1.5e-3", "0x1f"]) {
+      const sql = `SELECT ${number}$$a;b$$; -- { serverError 62 }\nSELECT 17;`;
+      const st = splitStatements(sql);
+      expect(st.map((s) => s.sql)).toEqual([
+        `SELECT ${number}$$a;b$$;`,
+        "SELECT 17;",
+      ]);
+      expect(st[0]?.hint.serverErrors).toEqual([62]);
+    }
+  });
+
   it("reads hints after Unicode quotes and dollar identifiers", () => {
     const [st] = splitStatements(
       "SELECT ‘it's; fine’ + 1; -- { serverError ILLEGAL_TYPE_OF_ARGUMENT }\nSELECT 17;",
