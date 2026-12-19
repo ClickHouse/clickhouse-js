@@ -22,6 +22,7 @@ export const TokenType = {
   Comma: "Comma", /// ,
   Equals: "Equals", /// =
   Minus: "Minus", /// -
+  Plus: "Plus", /// +
   Dot: "Dot", /// .
   Error: "Error", /// malformed token; `text` holds the message
 } as const;
@@ -51,6 +52,14 @@ function isSpace(c: string): boolean {
 
 function isDigit(c: string): boolean {
   return c >= "0" && c <= "9";
+}
+
+function isHexDigit(c: string): boolean {
+  return isDigit(c) || (c >= "a" && c <= "f") || (c >= "A" && c <= "F");
+}
+
+function isBinaryDigit(c: string): boolean {
+  return c === "0" || c === "1";
 }
 
 function isWordFirst(c: string): boolean {
@@ -143,6 +152,87 @@ function decodeQuoted(input: string, pos: number, quote: string): DecodeResult {
   return { ok: false, out, error: "unterminated quoted literal", pos };
 }
 
+/// Decode a hexadecimal (`x'...'`) or binary (`b'...'`) string literal. The
+/// prefix starts at `pos` and is followed by a single quote. Each pair of hex
+/// digits or group of 8 bits becomes one byte.
+function decodePrefixedQuoted(
+  input: string,
+  pos: number,
+  prefix: string,
+): DecodeResult {
+  const n = input.length;
+  const isHex = prefix === "x" || prefix === "X";
+  let out = "";
+  /// Skip the prefix and the opening quote.
+  let p = pos + 2;
+
+  if (isHex) {
+    let high = -1;
+    while (p < n && input[p] !== "'") {
+      const c = input[p] as string;
+      let value: number;
+      if (isDigit(c)) value = c.charCodeAt(0) - "0".charCodeAt(0);
+      else if (c >= "a" && c <= "f")
+        value = c.charCodeAt(0) - "a".charCodeAt(0) + 10;
+      else if (c >= "A" && c <= "F")
+        value = c.charCodeAt(0) - "A".charCodeAt(0) + 10;
+      else
+        return {
+          ok: false,
+          out,
+          error: "invalid hexadecimal string literal",
+          pos: p,
+        };
+      if (high < 0) high = value;
+      else {
+        out += String.fromCharCode(high * 16 + value);
+        high = -1;
+      }
+      ++p;
+    }
+    if (high >= 0)
+      return {
+        ok: false,
+        out,
+        error: "hexadecimal string literal must have an even number of digits",
+        pos: p,
+      };
+  } else {
+    let byte = 0;
+    let bits = 0;
+    while (p < n && input[p] !== "'") {
+      const c = input[p] as string;
+      if (c !== "0" && c !== "1")
+        return {
+          ok: false,
+          out,
+          error: "invalid binary string literal",
+          pos: p,
+        };
+      byte = (byte << 1) | (c === "1" ? 1 : 0);
+      ++bits;
+      if (bits === 8) {
+        out += String.fromCharCode(byte);
+        byte = 0;
+        bits = 0;
+      }
+      ++p;
+    }
+    if (bits !== 0)
+      return {
+        ok: false,
+        out,
+        error: "binary string literal must have a multiple of 8 bits",
+        pos: p,
+      };
+  }
+
+  if (p >= n)
+    return { ok: false, out, error: "unterminated quoted literal", pos: p };
+
+  return { ok: true, out, error: "", pos: p + 1 };
+}
+
 /// Tokenize the whole input. The returned array always ends with an `End`
 /// token. A malformed token yields a single trailing `Error` token.
 export function tokenize(input: string): Token[] {
@@ -157,6 +247,29 @@ export function tokenize(input: string): Token[] {
       is_float: false,
       begin: at,
     });
+  };
+
+  const consumeDigits = (isValidDigit: (c: string) => boolean): number => {
+    let count = 0;
+    while (pos < n) {
+      const ch = input[pos] as string;
+      if (isValidDigit(ch)) {
+        ++pos;
+        ++count;
+        continue;
+      }
+      if (
+        ch === "_" &&
+        count > 0 &&
+        pos + 1 < n &&
+        isValidDigit(input[pos + 1] as string)
+      ) {
+        ++pos;
+        continue;
+      }
+      break;
+    }
+    return count;
   };
 
   while (pos < n) {
@@ -215,6 +328,15 @@ export function tokenize(input: string): Token[] {
         });
         ++pos;
         continue;
+      case "+":
+        tokens.push({
+          type: TokenType.Plus,
+          text: "+",
+          is_float: false,
+          begin: start,
+        });
+        ++pos;
+        continue;
       default:
         break;
     }
@@ -248,6 +370,27 @@ export function tokenize(input: string): Token[] {
       continue;
     }
 
+    /// Hexadecimal and binary string literals (`x'61'`, `b'01100001'`).
+    if (
+      (c === "x" || c === "X" || c === "b" || c === "B") &&
+      pos + 1 < n &&
+      input[pos + 1] === "'"
+    ) {
+      const r = decodePrefixedQuoted(input, pos, c);
+      pos = r.pos;
+      if (!r.ok) {
+        fail(start, r.error);
+        break;
+      }
+      tokens.push({
+        type: TokenType.String,
+        text: r.out,
+        is_float: false,
+        begin: start,
+      });
+      continue;
+    }
+
     /// String literal.
     if (c === "'") {
       const r = decodeQuoted(input, pos, c);
@@ -268,20 +411,52 @@ export function tokenize(input: string): Token[] {
     /// Number.
     if (isDigit(c) || c === ".") {
       let is_float = false;
+      /// hexadecimal and binary integer literals
+      if (c === "0" && pos + 1 < n) {
+        const next = input[pos + 1] as string;
+        if (next === "x" || next === "X") {
+          pos += 2;
+          if (consumeDigits(isHexDigit) === 0) {
+            fail(start, "invalid hexadecimal numeric literal");
+            break;
+          }
+          tokens.push({
+            type: TokenType.Number,
+            text: input.substring(start, pos),
+            is_float: false,
+            begin: start,
+          });
+          continue;
+        }
+        if (next === "b" || next === "B") {
+          pos += 2;
+          if (consumeDigits(isBinaryDigit) === 0) {
+            fail(start, "invalid binary numeric literal");
+            break;
+          }
+          tokens.push({
+            type: TokenType.Number,
+            text: input.substring(start, pos),
+            is_float: false,
+            begin: start,
+          });
+          continue;
+        }
+      }
       /// integer part
-      while (pos < n && isDigit(input[pos] as string)) ++pos;
+      consumeDigits(isDigit);
       /// fraction
       if (pos < n && input[pos] === ".") {
         is_float = true;
         ++pos;
-        while (pos < n && isDigit(input[pos] as string)) ++pos;
+        consumeDigits(isDigit);
       }
       /// exponent
       if (pos < n && (input[pos] === "e" || input[pos] === "E")) {
         is_float = true;
         ++pos;
         if (pos < n && (input[pos] === "+" || input[pos] === "-")) ++pos;
-        while (pos < n && isDigit(input[pos] as string)) ++pos;
+        consumeDigits(isDigit);
       }
       tokens.push({
         type: TokenType.Number,
