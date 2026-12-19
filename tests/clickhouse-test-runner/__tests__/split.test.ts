@@ -124,6 +124,36 @@ describe("splitStatements", () => {
     );
   });
 
+  it("treats a heredoc after a number as data, not part of an identifier", () => {
+    const st = splitStatements(
+      "SELECT 1$$a;b$$; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(st.map((s) => s.sql)).toEqual(["SELECT 1$$a;b$$;", "SELECT 17;"]);
+    expect(st[0]?.hint.serverErrors).toEqual([62]);
+  });
+
+  it("reads hints after Unicode quotes and dollar identifiers", () => {
+    const [st] = splitStatements(
+      "SELECT ‘it's; fine’ + 1; -- { serverError ILLEGAL_TYPE_OF_ARGUMENT }\nSELECT 17;",
+    );
+    expect(st?.sql).toBe("SELECT ‘it's; fine’ + 1;");
+    expect(st?.hint.serverErrors).toEqual([43]);
+    const [, second] = splitStatements(
+      "SELECT select$x$ FROM t; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(second?.sql).toBe("SELECT 17;");
+  });
+
+  it("keeps FORMAT inline data after a Unicode string or a dollar alias", () => {
+    for (const select of [
+      "SELECT ‘(’ FROM input('s String')",
+      "SELECT s FROM input('s String') AS select$x$",
+    ]) {
+      const insert = `INSERT INTO FUNCTION null('s String') ${select} FORMAT TSV\nx;y`;
+      expect(sqls(insert + "\n\nSELECT 17;")).toEqual([insert, "SELECT 17;"]);
+    }
+  });
+
   it("does not treat ORDER BY format ASCENDING or DESCENDING as FORMAT inline data", () => {
     expect(
       sqls(
