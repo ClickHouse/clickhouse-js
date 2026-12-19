@@ -4,7 +4,7 @@
 
 A skill and a library that lets a coding agent generate bespoke RowBinary codecs on the first pass from the column type definitions of a ClickHouse response. The [spirit](#the-spirit) behind the approach.
 
-**Reads and writes.** Both directions are covered: readers (decode bytes → values) and writers (encode values → bytes), split under `src/readers/` and `src/writers/`. The reader path is the more mature one — the writers mirror it type-for-type, with a few decode-only paths (`Dynamic`, `JSON`, the runtime header/compile path, and the columnar typed-array path) not yet mirrored.
+**Reads and writes.** Both directions are covered: readers (decode bytes → values) and writers (encode values → bytes), split under `src/readers/` and `src/writers/`. The reader path is the more mature one — the writers mirror it type-for-type, with a few decode-only paths (the `readInt512` and `readDecimal512` leaf readers, `Dynamic`, `JSON`, the runtime header/compile path, and the columnar typed-array path) not yet mirrored.
 
 ## Status
 
@@ -276,8 +276,8 @@ Measure, don't assume.
 - **In scope (writing):** the inverse encode path — a `writeX` mirroring every
   `readX`, appending bytes to a `Sink`, plus `writeRows()`. Imported from
   `@clickhouse/rowbinary/writer`. A handful of decode-only paths are not yet
-  mirrored: `Dynamic`, `JSON`, the runtime header/compile path, and the columnar
-  typed-array path.
+  mirrored: the `readInt512` and `readDecimal512` leaf readers, `Dynamic`, `JSON`,
+  the runtime header/compile path, and the columnar typed-array path.
 - **Out of scope (for now):** browsers and Edge runtimes, non-RowBinary formats
   (JSON / CSV / TSV / Parquet), and big-endian hosts.
 
