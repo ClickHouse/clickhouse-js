@@ -1422,7 +1422,6 @@ const client = createClient({
   // With a custom HTTPS agent, the client won't use the default HTTPS connection implementation; the headers should be provided manually
   http_headers: {
     'X-ClickHouse-User': 'username',
-    'X-ClickHouse-Key': 'password',
     'X-ClickHouse-SSL-Certificate-Auth': 'on',
   },
   // Important: authorization header conflicts with the TLS headers; disable it.
