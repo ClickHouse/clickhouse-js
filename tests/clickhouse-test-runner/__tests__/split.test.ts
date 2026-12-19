@@ -138,10 +138,23 @@ describe("splitStatements", () => {
     );
     expect(st?.sql).toBe("SELECT ‘it's; fine’ + 1;");
     expect(st?.hint.serverErrors).toEqual([43]);
+    const [dollar] = splitStatements(
+      "SELECT select$x$ FROM t WHERE s = '$x$'; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(dollar?.sql).toBe("SELECT select$x$ FROM t WHERE s = '$x$';");
+    expect(dollar?.hint.serverErrors).toEqual([62]);
     const [, second] = splitStatements(
-      "SELECT select$x$ FROM t; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+      "SELECT 1; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
     );
     expect(second?.sql).toBe("SELECT 17;");
+  });
+
+  it("skips adjacent heredocs before reading the trailing hint", () => {
+    const [st] = splitStatements(
+      "SELECT $$a b$$$$-- { serverError 43 }$$; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(st?.sql).toBe("SELECT $$a b$$$$-- { serverError 43 }$$;");
+    expect(st?.hint.serverErrors).toEqual([62]);
   });
 
   it("keeps FORMAT inline data after a Unicode string or a dollar alias", () => {

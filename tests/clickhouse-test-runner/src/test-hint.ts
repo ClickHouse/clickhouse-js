@@ -12,9 +12,9 @@
 import { ERROR_CODES } from "./error-codes.js";
 import {
   heredocEnd,
+  identifierEnd,
   isIdentifierStart,
   isSpace,
-  isWordChar,
   skipBlockComment,
   skipLineComment,
   skipQuoted,
@@ -139,13 +139,6 @@ function parseHintBody(h: TestHint, body: string, leading: boolean): void {
 /** The characters that can start a comment, a quoted text or a heredoc. */
 const INTERESTING = /[-#/'"`$‘“]/g;
 
-/** True when the `$` at `i` continues a bare identifier that started earlier. */
-function isIdentifierDollar(full: string, i: number): boolean {
-  let k = i - 1;
-  while (k >= 0 && (isWordChar(full.charAt(k)) || full.charAt(k) === "$")) k--;
-  return k + 1 < i && isIdentifierStart(full.charAt(k + 1));
-}
-
 /** Parse the test hints in the comments of a statement (its `full` text). */
 export function parseTestHint(full: string): TestHint {
   const h = emptyHint();
@@ -171,12 +164,12 @@ export function parseTestHint(full: string): TestHint {
       leading = false;
       i = unicodeQuotedEnd(full, i);
       continue;
+    } else if (isIdentifierStart(c)) {
+      leading = false;
+      i = identifierEnd(full, i);
+      continue;
     } else if (c === "$") {
       leading = false;
-      if (isIdentifierDollar(full, i)) {
-        i++;
-        continue;
-      }
       const e = heredocEnd(full, i);
       i = e > 0 ? e : i + 1;
       continue;
