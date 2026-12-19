@@ -1,3 +1,11 @@
+# 1.26.1
+
+## Bug fixes
+
+- `command()` and `exec()` now use `use_multipart_params` and `use_multipart_params_auto`, from the client config and from the request, in the same way as `query()`. Before, only `query()` used them: `command()` and `exec()` always sent `query_params` in the URL, so a command that binds a large array, such as an `INSERT ... SELECT ... WHERE id IN {ids:Array(String)}`, could fail with `HTTP request URI invalid or too long` or an HTTP 414 from a proxy. An `exec()` with `values` still sends `query_params` in the URL, because the values are the request body. ([#1394])
+
+[#1394]: https://github.com/ClickHouse/clickhouse-js/issues/1394
+
 # 1.26.0
 
 ## Migration Notes

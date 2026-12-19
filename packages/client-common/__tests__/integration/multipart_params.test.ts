@@ -53,3 +53,80 @@ describe("multipart query params", () => {
     expect(await rs.text()).toBe("3000\n");
   });
 });
+
+describe("multipart query params in command() and exec()", () => {
+  let client: ClickHouseClient;
+  afterEach(async () => {
+    await client.close();
+  });
+
+  const ids = [...Array(3000).keys()];
+  // Fails on the server unless it got every id.
+  const command =
+    "SELECT throwIf(length({ids:Array(UInt64)}) != {expected:UInt32}) FORMAT Null";
+
+  it("runs a command with large params when use_multipart_params is enabled", async () => {
+    client = createTestClient({ use_multipart_params: true });
+    await expect(
+      client.command({ query: command, query_params: { ids, expected: 3000 } }),
+    ).resolves.toBeDefined();
+  });
+
+  it("runs a command with large params when use_multipart_params_auto is enabled", async () => {
+    client = createTestClient({ use_multipart_params_auto: true });
+    await expect(
+      client.command({ query: command, query_params: { ids, expected: 3000 } }),
+    ).resolves.toBeDefined();
+  });
+
+  it("runs a multipart command with request compression", async () => {
+    client = createTestClient({
+      use_multipart_params: true,
+      compression: { request: true },
+    });
+    await expect(
+      client.command({ query: command, query_params: { ids, expected: 3000 } }),
+    ).resolves.toBeDefined();
+  });
+
+  it("reports the server error of a multipart command", async () => {
+    client = createTestClient({ use_multipart_params_auto: true });
+    await expect(
+      client.command({ query: command, query_params: { ids, expected: 1 } }),
+    ).rejects.toMatchObject({ type: "FUNCTION_THROW_IF_VALUE_IS_NON_ZERO" });
+  });
+
+  it("runs an exec with large params when use_multipart_params_auto is enabled", async () => {
+    client = createTestClient({ use_multipart_params_auto: true });
+    const { stream } = await client.exec({
+      query:
+        "SELECT count() FROM numbers(5000) WHERE number IN {ids:Array(UInt64)} FORMAT CSV",
+      query_params: { ids },
+    });
+    expect(await readText(stream)).toBe("3000\n");
+  });
+});
+
+// exec() returns a Node.js or a Web stream, depending on the client.
+async function readText(stream: unknown): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  if (stream instanceof ReadableStream) {
+    const reader = stream.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+    }
+  } else {
+    for await (const chunk of stream as AsyncIterable<Uint8Array>) {
+      chunks.push(chunk);
+    }
+  }
+  const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let offset = 0;
+  for (const c of chunks) {
+    bytes.set(c, offset);
+    offset += c.length;
+  }
+  return new TextDecoder().decode(bytes);
+}
