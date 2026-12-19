@@ -197,15 +197,18 @@ export function tokenize(input: string): Token[] {
         });
         ++pos;
         continue;
-      case "=":
+      case "=": {
+        // The server reads `==` as `=`, in an Enum value and in Dynamic(max_types=..).
+        const width = input[pos + 1] === "=" ? 2 : 1;
         tokens.push({
           type: TokenType.Equals,
           text: "=",
           is_float: false,
           begin: start,
         });
-        ++pos;
+        pos += width;
         continue;
+      }
       case "-":
         tokens.push({
           type: TokenType.Minus,
