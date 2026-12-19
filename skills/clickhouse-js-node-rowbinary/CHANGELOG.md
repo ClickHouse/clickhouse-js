@@ -5,6 +5,14 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.2.2
+
+## Bug fixes
+
+- Preserve the declared order of named `Tuple` and `Nested` fields when compiling textual schemas or binary `Dynamic` type metadata. Integer field names no longer cause values to be decoded under the wrong field. If you copy or generate codecs from the skill sources, regenerate them to pick up the corrected field order. ([#1368])
+
+[#1368]: https://github.com/ClickHouse/clickhouse-js/pull/1368
+
 # 0.2.1
 
 ## Migration Notes
