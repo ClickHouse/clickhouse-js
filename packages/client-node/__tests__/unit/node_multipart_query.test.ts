@@ -518,4 +518,86 @@ describe("[Node.js] Multipart query params in command() and exec()", () => {
     expect(url.search).toContain("query=");
     expect(options.headers["Content-Type"]).toBeUndefined();
   });
+
+  it("command() sends a multipart body uncompressed with request compression on", async () => {
+    const adapter = buildHttpConnection({
+      use_multipart_params: true,
+      compression: {
+        decompress_response: { codec: "gzip" },
+        compress_request: { codec: "gzip" },
+      },
+    });
+
+    const request = stubClientRequest();
+    const httpRequestStub = vi.spyOn(Http, "request").mockReturnValue(request);
+
+    const commandPromise = adapter.command({
+      query: "INSERT INTO t VALUES ({v:Int32})",
+      query_params: { v: 42 },
+    });
+    await emitResponseBody(request, "");
+    await commandPromise;
+
+    const [, options] = httpRequestStub.mock.calls[0];
+    expect(options.headers["Content-Type"]).toMatch(
+      /^multipart\/form-data; boundary=/,
+    );
+    expect(options.headers["Content-Encoding"]).toBeUndefined();
+  });
+
+  it("command() sends only the multipart Content-Type with custom headers in a different case", async () => {
+    const adapter = buildHttpConnection({
+      use_multipart_params: true,
+      http_headers: { "Content-Type": "text/plain", FromInstance: "foo" },
+    });
+
+    const request = stubClientRequest();
+    const httpRequestStub = vi.spyOn(Http, "request").mockReturnValue(request);
+
+    const commandPromise = adapter.command({
+      query: "INSERT INTO t SELECT {v:Int32}",
+      query_params: { v: 42 },
+      http_headers: { "content-type": "text/plain; charset=utf-8" },
+    });
+    await emitResponseBody(request, "");
+    await commandPromise;
+
+    const [_url, options] = httpRequestStub.mock.calls[0];
+    const contentTypes = Object.entries(options.headers ?? {}).filter(
+      ([name]) => name.toLowerCase() === "content-type",
+    );
+    expect(contentTypes).toEqual([
+      [
+        "Content-Type",
+        expect.stringMatching(
+          /^multipart\/form-data; boundary=----clickhouse-js-/,
+        ),
+      ],
+    ]);
+    expect(options.headers).toMatchObject({ FromInstance: "foo" });
+  });
+
+  it("exec() with values keeps request compression with use_multipart_params", async () => {
+    const adapter = buildHttpConnection({
+      use_multipart_params: true,
+      compression: {
+        decompress_response: { codec: "gzip" },
+        compress_request: { codec: "gzip" },
+      },
+    });
+
+    const request = stubClientRequest();
+    const httpRequestStub = vi.spyOn(Http, "request").mockReturnValue(request);
+
+    const execPromise = adapter.exec({
+      query: "INSERT INTO t SELECT * FROM input('x Int32') WHERE x > {v:Int32}",
+      query_params: { v: 1 },
+      values: Stream.Readable.from(["1\n2\n"]),
+    });
+    await emitResponseBody(request, "");
+    await execPromise;
+
+    const [, options] = httpRequestStub.mock.calls[0];
+    expect(options.headers["Content-Encoding"]).toBe("gzip");
+  });
 });

@@ -614,7 +614,12 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
             body,
             abort_signal: controller.signal,
             parse_summary: true,
-            request_compression: this.params.compression.compress_request,
+            // As in query(), a multipart body is sent uncompressed: ClickHouse
+            // 26.3 and earlier parse the form before they decompress the body,
+            // and reject a compressed one with "No boundary line found".
+            request_compression: useMultipart
+              ? undefined
+              : this.params.compression.compress_request,
             response_compression_codec:
               this.params.compression.decompress_response?.codec,
             try_decompress_response_stream: tryDecompressResponseStream,

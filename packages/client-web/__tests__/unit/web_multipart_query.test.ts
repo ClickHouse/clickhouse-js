@@ -336,4 +336,43 @@ describe("[Web] Multipart query params in command() and exec()", () => {
     expect(url).not.toContain("param_big");
     expect(headers["Content-Type"]).toMatch(/^multipart\/form-data; boundary=/);
   });
+
+  it("command() replaces a custom lowercase content-type header with the multipart one", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params: true,
+      http_headers: { "content-type": "text/plain" },
+      fetch: fetchStub,
+    });
+
+    await adapter.command({
+      query: "INSERT INTO t VALUES ({v:Int32})",
+      query_params: { v: 42 },
+    });
+
+    const { headers } = lastFetchCall(fetchStub);
+    expect(headers["content-type"]).toBeUndefined();
+    expect(new Headers(headers).get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=----clickhouse-js-[^,]*$/,
+    );
+  });
+
+  it("query() replaces a custom lowercase content-type header with the multipart one", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params: true,
+      fetch: fetchStub,
+    });
+
+    await adapter.query({
+      query: "SELECT {v:Int32}",
+      query_params: { v: 42 },
+      http_headers: { "content-type": "text/plain" },
+    });
+
+    const { headers } = lastFetchCall(fetchStub);
+    expect(new Headers(headers).get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=----clickhouse-js-[^,]*$/,
+    );
+  });
 });

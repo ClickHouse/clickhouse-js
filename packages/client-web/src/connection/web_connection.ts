@@ -78,7 +78,7 @@ export class WebConnection implements Connection<ReadableStream> {
     // The `default_format` setting gives the format of a query(). The server
     // uses a custom `X-ClickHouse-Format` header instead of that setting.
     // For this reason, the client does not send the header.
-    const headers = withoutHeader(
+    let headers = withoutHeader(
       this.defaultHeadersWithOverride(params),
       FORMAT_HEADER_NAME,
     );
@@ -88,7 +88,7 @@ export class WebConnection implements Connection<ReadableStream> {
         params.query_params,
       );
       body = multipart.body;
-      headers["Content-Type"] = multipart.content_type;
+      headers = withMultipartContentType(headers, multipart.content_type);
     }
 
     const response = await this.request({
@@ -327,10 +327,10 @@ export class WebConnection implements Connection<ReadableStream> {
         params.query_params,
       );
       body = multipart.body;
-      headers = {
-        ...this.defaultHeadersWithOverride(params),
-        "Content-Type": multipart.content_type,
-      };
+      headers = withMultipartContentType(
+        this.defaultHeadersWithOverride(params),
+        multipart.content_type,
+      );
     }
     const response = await this.request({
       body,
@@ -411,6 +411,18 @@ interface RunExecResult {
   summary?: ClickHouseSummary;
   response_headers: ResponseHeaders;
   http_status_code: number;
+}
+
+// fetch() joins the values of headers whose names differ only in case, so a
+// custom `content-type` header is removed before the multipart one is set.
+function withMultipartContentType(
+  headers: Record<string, string>,
+  content_type: string,
+): Record<string, string> {
+  return {
+    ...withoutHeader(headers, "Content-Type"),
+    "Content-Type": content_type,
+  };
 }
 
 /** The multipart/form-data body that carries the statement in a `query` part
