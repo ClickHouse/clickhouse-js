@@ -70,6 +70,7 @@ import {
   readLineString,
   readPolygon,
   readMultiLineString,
+  readMultiPoint,
   readMultiPolygon,
   readGeometry,
 } from "./geo.js";
@@ -299,6 +300,7 @@ const NULLARY: Record<string, Reader<unknown>> = {
   LineString: readLineString,
   Polygon: readPolygon,
   MultiLineString: readMultiLineString,
+  MultiPoint: readMultiPoint,
   MultiPolygon: readMultiPolygon,
   Geometry: readGeometry as Reader<unknown>,
   // Self-describing types: bare `JSON` / `Dynamic` (any args are metadata).
