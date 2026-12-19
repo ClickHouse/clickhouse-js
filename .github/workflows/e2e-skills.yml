@@ -3,7 +3,14 @@ name: "Skills E2E"
 permissions: {}
 on:
   workflow_dispatch:
+  # The release PR already runs this workflow on the code that the merge puts
+  # on `release`, so the push to `release` does not run it again. `tags` keeps
+  # the runs on tag pushes, which a branch filter alone would stop.
   push:
+    branches-ignore:
+      - release
+    tags:
+      - "**"
     paths:
       - .github/workflows/e2e-skills.yml
       - skills/**
