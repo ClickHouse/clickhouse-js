@@ -102,6 +102,76 @@ describe("splitStatements", () => {
       "SELECT 1;",
     ]);
   });
+
+  it("does not split at a ; in Unicode string or identifier quotes", () => {
+    expect(sqls("SELECT ‘;’ AS s;\nSELECT 2;")).toEqual([
+      "SELECT ‘;’ AS s;",
+      "SELECT 2;",
+    ]);
+    expect(sqls("SELECT ‘it's; ok’ AS s; SELECT 2;")).toEqual([
+      "SELECT ‘it's; ok’ AS s;",
+      "SELECT 2;",
+    ]);
+    expect(sqls("SELECT “a;b” FROM t; SELECT 2;")).toEqual([
+      "SELECT “a;b” FROM t;",
+      "SELECT 2;",
+    ]);
+  });
+
+  it("reads $ inside a bare identifier as part of it, not as a heredoc", () => {
+    expect(sqls("SELECT 1 AS cost$usd$, '$usd$' AS label;\nSELECT 2;")).toEqual(
+      ["SELECT 1 AS cost$usd$, '$usd$' AS label;", "SELECT 2;"],
+    );
+  });
+
+  it("treats a heredoc after a number as data, not part of an identifier", () => {
+    const st = splitStatements(
+      "SELECT 1$$a;b$$; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(st.map((s) => s.sql)).toEqual(["SELECT 1$$a;b$$;", "SELECT 17;"]);
+    expect(st[0]?.hint.serverErrors).toEqual([62]);
+  });
+
+  it("reads hints after Unicode quotes and dollar identifiers", () => {
+    const [st] = splitStatements(
+      "SELECT ‘it's; fine’ + 1; -- { serverError ILLEGAL_TYPE_OF_ARGUMENT }\nSELECT 17;",
+    );
+    expect(st?.sql).toBe("SELECT ‘it's; fine’ + 1;");
+    expect(st?.hint.serverErrors).toEqual([43]);
+    const [, second] = splitStatements(
+      "SELECT select$x$ FROM t; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(second?.sql).toBe("SELECT 17;");
+  });
+
+  it("keeps FORMAT inline data after a Unicode string or a dollar alias", () => {
+    for (const select of [
+      "SELECT ‘(’ FROM input('s String')",
+      "SELECT s FROM input('s String') AS select$x$",
+    ]) {
+      const insert = `INSERT INTO FUNCTION null('s String') ${select} FORMAT TSV\nx;y`;
+      expect(sqls(insert + "\n\nSELECT 17;")).toEqual([insert, "SELECT 17;"]);
+    }
+  });
+
+  it("does not treat ORDER BY format ASCENDING or DESCENDING as FORMAT inline data", () => {
+    expect(
+      sqls(
+        "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format DESCENDING;\nSELECT 2;",
+      ),
+    ).toEqual([
+      "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format DESCENDING;",
+      "SELECT 2;",
+    ]);
+    expect(
+      sqls(
+        "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format ASCENDING;\nSELECT 2;",
+      ),
+    ).toEqual([
+      "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format ASCENDING;",
+      "SELECT 2;",
+    ]);
+  });
 });
 
 describe("hints and echo of statements", () => {
