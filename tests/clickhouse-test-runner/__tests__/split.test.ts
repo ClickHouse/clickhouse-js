@@ -141,7 +141,6 @@ describe("splitStatements", () => {
       "0x1.8p1",
       "0x123p12",
       "0b1010_0101",
-      "0o7_55",
     ]) {
       const sql = `SELECT ${number}$$a;b$$; -- { serverError 62 }\nSELECT 17;`;
       const st = splitStatements(sql);

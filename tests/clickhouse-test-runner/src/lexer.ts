@@ -76,8 +76,9 @@ export function identifierEnd(text: string, i: number): number {
 
 /**
  * The end offset of the numeric token that starts at `i`, including decimal,
- * hex, binary and octal numbers, `_` separators, decimal exponents (`1.e3`)
- * and hex exponents (`0x1p3`). A following `$` starts a heredoc.
+ * hex and binary numbers, `_` separators, decimal exponents (`1.e3`) and
+ * hex exponents (`0x1p3`). ClickHouse has no octal prefix. A following `$`
+ * starts a heredoc.
  */
 export function numberEnd(text: string, i: number): number {
   const isDigit = (c: string): boolean => c >= "0" && c <= "9";
@@ -111,11 +112,6 @@ export function numberEnd(text: string, i: number): number {
     if (next === "b") {
       j += 2;
       digits((c) => c === "0" || c === "1");
-      return j;
-    }
-    if (next === "o") {
-      j += 2;
-      digits((c) => c >= "0" && c <= "7");
       return j;
     }
   }
