@@ -52,12 +52,19 @@ export function wordEnd(text: string, i: number): number {
   return j;
 }
 
+/** `[A-Za-z_]`: the first character of a bare identifier. */
+export function isIdentifierStart(c: string): boolean {
+  return c === "_" || (c >= "a" && c <= "z") || (c >= "A" && c <= "Z");
+}
+
 /**
  * The end offset of the bare identifier that starts at `i`. After its first
- * character, an identifier can also have `$` (`cost$usd$`).
+ * character, an identifier can also have `$` (`cost$usd$`). A number does not
+ * take the dollar continuation: `1$$a;b$$` is a number followed by a heredoc.
  */
 export function identifierEnd(text: string, i: number): number {
   let j = wordEnd(text, i);
+  if (!isIdentifierStart(text.charAt(i))) return j;
   while (
     j < text.length &&
     (text.charAt(j) === "$" || isWordChar(text.charAt(j)))
