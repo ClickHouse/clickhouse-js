@@ -54,7 +54,16 @@ describe("parseTestHint", () => {
   });
 
   it("does not read a hint inside a heredoc after a decimal or exponent number", () => {
-    for (const number of ["1.e3", "1.5e-3", "0x1f"]) {
+    for (const number of [
+      "1.e3",
+      "1.5e-3",
+      "1_000",
+      "0x1f",
+      "0x1.8p1",
+      "0x123p12",
+      "0b1010_0101",
+      "0o7_55",
+    ]) {
       const sql = `SELECT ${number}$$a -- { serverError 43 }\nb$$;`;
       expect(parseTestHint(sql).serverErrors).toEqual([]);
     }

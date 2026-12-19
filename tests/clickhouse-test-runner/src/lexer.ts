@@ -75,39 +75,56 @@ export function identifierEnd(text: string, i: number): number {
 }
 
 /**
- * The end offset of the numeric token that starts at `i`, including decimal
- * digits and an exponent (`1.e3`). A following `$` starts a heredoc.
+ * The end offset of the numeric token that starts at `i`, including decimal,
+ * hex, binary and octal numbers, `_` separators, decimal exponents (`1.e3`)
+ * and hex exponents (`0x1p3`). A following `$` starts a heredoc.
  */
 export function numberEnd(text: string, i: number): number {
   const isDigit = (c: string): boolean => c >= "0" && c <= "9";
+  const isHexDigit = (c: string): boolean => /[0-9a-fA-F]/.test(c);
   const n = text.length;
   let j = i;
-  if (text.charAt(j) === "0" && j + 1 < n) {
-    const next = text.charAt(j + 1).toLowerCase();
-    if (next === "x") {
-      j += 2;
-      while (j < n && /[0-9a-fA-F]/.test(text.charAt(j))) j++;
-      return j;
-    }
-    if (next === "b") {
-      j += 2;
-      while (j < n && (text.charAt(j) === "0" || text.charAt(j) === "1")) j++;
-      return j;
-    }
-  }
-  while (j < n && isDigit(text.charAt(j))) j++;
-  if (j < n && text.charAt(j) === ".") {
-    j++;
-    while (j < n && isDigit(text.charAt(j))) j++;
-  }
-  if (j < n && (text.charAt(j) === "e" || text.charAt(j) === "E")) {
+  const digits = (isD: (c: string) => boolean): void => {
+    while (j < n && (isD(text.charAt(j)) || text.charAt(j) === "_")) j++;
+  };
+  const exponent = (marker: string): void => {
+    if (j >= n || text.charAt(j).toLowerCase() !== marker) return;
     let k = j + 1;
     if (k < n && (text.charAt(k) === "+" || text.charAt(k) === "-")) k++;
     if (k < n && isDigit(text.charAt(k))) {
       j = k + 1;
-      while (j < n && isDigit(text.charAt(j))) j++;
+      digits(isDigit);
+    }
+  };
+  if (text.charAt(j) === "0" && j + 1 < n) {
+    const next = text.charAt(j + 1).toLowerCase();
+    if (next === "x") {
+      j += 2;
+      digits(isHexDigit);
+      if (j < n && text.charAt(j) === ".") {
+        j++;
+        digits(isHexDigit);
+      }
+      exponent("p");
+      return j;
+    }
+    if (next === "b") {
+      j += 2;
+      digits((c) => c === "0" || c === "1");
+      return j;
+    }
+    if (next === "o") {
+      j += 2;
+      digits((c) => c >= "0" && c <= "7");
+      return j;
     }
   }
+  digits(isDigit);
+  if (j < n && text.charAt(j) === ".") {
+    j++;
+    digits(isDigit);
+  }
+  exponent("e");
   return j;
 }
 

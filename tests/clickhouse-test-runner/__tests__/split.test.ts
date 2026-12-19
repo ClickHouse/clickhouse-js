@@ -133,7 +133,16 @@ describe("splitStatements", () => {
   });
 
   it("consumes decimal and exponent parts before checking for a heredoc", () => {
-    for (const number of ["1.e3", "1.5e-3", "0x1f"]) {
+    for (const number of [
+      "1.e3",
+      "1.5e-3",
+      "1_000",
+      "0x1f",
+      "0x1.8p1",
+      "0x123p12",
+      "0b1010_0101",
+      "0o7_55",
+    ]) {
       const sql = `SELECT ${number}$$a;b$$; -- { serverError 62 }\nSELECT 17;`;
       const st = splitStatements(sql);
       expect(st.map((s) => s.sql)).toEqual([
