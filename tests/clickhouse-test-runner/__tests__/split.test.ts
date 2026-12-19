@@ -143,6 +143,15 @@ describe("splitStatements", () => {
     );
     expect(dollar?.sql).toBe("SELECT select$x$ FROM t WHERE s = '$x$';");
     expect(dollar?.hint.serverErrors).toEqual([62]);
+    const [afterNumber] = splitStatements(
+      "SELECT 1 AS cost$usd$, '$usd$' AS label; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(afterNumber?.sql).toBe("SELECT 1 AS cost$usd$, '$usd$' AS label;");
+    expect(afterNumber?.hint.serverErrors).toEqual([62]);
+    const [afterPunct] = splitStatements(
+      "SELECT x=cost$usd$, '$usd$' AS label; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(afterPunct?.hint.serverErrors).toEqual([62]);
     const [, second] = splitStatements(
       "SELECT 1; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
     );

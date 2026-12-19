@@ -38,6 +38,21 @@ describe("parseTestHint", () => {
     ).toEqual([]);
   });
 
+  it("reads a trailing hint after dollar identifiers following numbers or punctuation", () => {
+    for (const sql of [
+      "SELECT 1 AS cost$usd$, '$usd$' AS label; -- { serverError 62 }",
+      "SELECT x=cost$usd$, '$usd$' AS label; -- { serverError 62 }",
+    ]) {
+      expect(parseTestHint(sql).serverErrors).toEqual([62]);
+    }
+  });
+
+  it("keeps adjacent heredocs before a trailing hint", () => {
+    const sql =
+      "SELECT $$a b$$$$-- { serverError 43 }$$; -- { serverError 62 }";
+    expect(parseTestHint(sql).serverErrors).toEqual([62]);
+  });
+
   it("reports an unknown error name and the retry hint", () => {
     expect(
       parseTestHint("SELECT 1; -- { serverError NO_SUCH_ERROR }").parseError,

@@ -15,6 +15,7 @@ import {
   identifierEnd,
   isIdentifierStart,
   isSpace,
+  isWordChar,
   skipBlockComment,
   skipLineComment,
   skipQuoted,
@@ -136,8 +137,8 @@ function parseHintBody(h: TestHint, body: string, leading: boolean): void {
   }
 }
 
-/** The characters that can start a comment, a quoted text or a heredoc. */
-const INTERESTING = /[-#/'"`$‘“]/g;
+/** The characters that can start a comment, a quoted text, a heredoc or a word. */
+const INTERESTING = /[-#/'"`$‘“A-Za-z0-9_]/g;
 
 /** Parse the test hints in the comments of a statement (its `full` text). */
 export function parseTestHint(full: string): TestHint {
@@ -165,6 +166,11 @@ export function parseTestHint(full: string): TestHint {
       i = unicodeQuotedEnd(full, i);
       continue;
     } else if (isIdentifierStart(c)) {
+      leading = false;
+      i = identifierEnd(full, i);
+      continue;
+    } else if (isWordChar(c)) {
+      // A number: consume its digits, but leave a following `$` for heredocEnd.
       leading = false;
       i = identifierEnd(full, i);
       continue;
