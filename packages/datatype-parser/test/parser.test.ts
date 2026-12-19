@@ -111,6 +111,36 @@ describe("parseDataType", () => {
     });
   });
 
+  it("keeps the argument of a non-integer type whose name contains INT", () => {
+    expect(json("IntervalSecond(1)")).toEqual({
+      type: "DataType",
+      name: "IntervalSecond",
+      arguments: [{ type: "Literal", value_type: "UInt64", value: "1" }],
+    });
+    expect(json("Point(1)")).toEqual({
+      type: "DataType",
+      name: "Point",
+      arguments: [{ type: "Literal", value_type: "UInt64", value: "1" }],
+    });
+  });
+
+  it("still swallows the MySQL display width of integer types", () => {
+    expect(json("Int32(11)")).toEqual({ type: "DataType", name: "Int32" });
+    expect(json("UInt32(1)")).toEqual({ type: "DataType", name: "UInt32" });
+    expect(json("INT(10) UNSIGNED")).toEqual({
+      type: "DataType",
+      name: "INT UNSIGNED",
+    });
+    expect(json("INT1(4)")).toEqual({ type: "DataType", name: "INT1" });
+    expect(json("INT1 UNSIGNED")).toEqual({
+      type: "DataType",
+      name: "INT1 UNSIGNED",
+    });
+    expect(json("INT2(3)")).toEqual({ type: "DataType", name: "INT2" });
+    expect(json("INT3(2)")).toEqual({ type: "DataType", name: "INT3" });
+    expect(json("INT4(11)")).toEqual({ type: "DataType", name: "INT4" });
+  });
+
   it("compact output has no whitespace", () => {
     const r = parseDataType("Array(String)");
     expect(r.ok()).toBe(true);

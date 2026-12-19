@@ -25,6 +25,14 @@ async function fold(type: string, expr: string): Promise<unknown> {
   return out;
 }
 
+function decode(type: string, bytes: number[]): unknown {
+  const read = reader(type);
+  const s = new Cursor(Buffer.from(bytes));
+  const out = read(s);
+  expect(s.pos).toBe(s.buf.length);
+  return out;
+}
+
 describe("astToReader (AST -> Reader fold)", () => {
   it("folds a scalar type", async () => {
     expect(await fold("UInt32", "toUInt32(7)")).toEqual(7);
@@ -110,5 +118,215 @@ describe("astToReader (AST -> Reader fold)", () => {
     expect(() => astToReader(literalArg)).toThrow(
       /cannot build a column reader/,
     );
+  });
+
+  it("rejects Array with a second argument", () => {
+    expect(() => reader("Array(Int32, String)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Array(Int32, String)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Nullable with a second argument", () => {
+    expect(() => reader("Nullable(Int32, String)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Nullable(Int32, String)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects LowCardinality with a second argument", () => {
+    expect(() => reader("LowCardinality(String, Int32)")).toThrow(
+      RowBinaryTypeError,
+    );
+    expect(() => reader("LowCardinality(String, Int32)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Map with a third argument", () => {
+    expect(() => reader("Map(String, Int32, UInt8)")).toThrow(
+      RowBinaryTypeError,
+    );
+    expect(() => reader("Map(String, Int32, UInt8)")).toThrow(
+      /expects 2 argument\(s\), got 3/,
+    );
+  });
+
+  it("rejects QBit with a third argument", () => {
+    expect(() => reader("QBit(Float32, 4, 8)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("QBit(Float32, 4, 8)")).toThrow(
+      /expects 2 argument\(s\), got 3/,
+    );
+  });
+
+  it("rejects QBit without a dimension", () => {
+    expect(() => reader("QBit(Float32)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("QBit(Float32)")).toThrow(
+      /expects 2 argument\(s\), got 1/,
+    );
+  });
+
+  it("rejects Decimal with a third argument", () => {
+    expect(() => reader("Decimal(9, 2, 3)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Decimal(9, 2, 3)")).toThrow(
+      /expects 2 argument\(s\), got 3/,
+    );
+  });
+
+  it("rejects FixedString with a second argument", () => {
+    expect(() => reader("FixedString(4, 5)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("FixedString(4, 5)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects DateTime64 with a third argument", () => {
+    expect(() => reader("DateTime64(3, 'UTC', 5)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("DateTime64(3, 'UTC', 5)")).toThrow(
+      /expects 0 to 2 argument\(s\), got 3/,
+    );
+  });
+
+  it("rejects DateTime with a second argument", () => {
+    expect(() => reader("DateTime('UTC', 'Europe/Berlin')")).toThrow(
+      RowBinaryTypeError,
+    );
+    expect(() => reader("DateTime('UTC', 'Europe/Berlin')")).toThrow(
+      /expects 0 to 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Decimal32 with a second argument", () => {
+    expect(() => reader("Decimal32(2, 3)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Decimal32(2, 3)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Decimal64 with a second argument", () => {
+    expect(() => reader("Decimal64(2, 3)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Decimal64(2, 3)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Decimal128 with a second argument", () => {
+    expect(() => reader("Decimal128(2, 3)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Decimal128(2, 3)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Decimal256 with a second argument", () => {
+    expect(() => reader("Decimal256(2, 3)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Decimal256(2, 3)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("rejects Date with an argument", () => {
+    expect(() => reader("Date(1)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Date(1)")).toThrow(/expects 0 argument\(s\), got 1/);
+  });
+
+  it("rejects Bool with an argument", () => {
+    expect(() => reader("Bool(1)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Bool(1)")).toThrow(/expects 0 argument\(s\), got 1/);
+  });
+
+  it("rejects UUID with an argument", () => {
+    expect(() => reader("UUID(1)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("UUID(1)")).toThrow(/expects 0 argument\(s\), got 1/);
+  });
+
+  it("rejects IPv4 with an argument", () => {
+    expect(() => reader("IPv4(1)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("IPv4(1)")).toThrow(/expects 0 argument\(s\), got 1/);
+  });
+
+  it("rejects IntervalSecond with an argument", () => {
+    expect(() => reader("IntervalSecond(1)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("IntervalSecond(1)")).toThrow(
+      /expects 0 argument\(s\), got 1/,
+    );
+  });
+
+  it("rejects Point with an argument", () => {
+    expect(() => reader("Point(1)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Point(1)")).toThrow(/expects 0 argument\(s\), got 1/);
+  });
+
+  it("rejects Time with two arguments", () => {
+    expect(() => reader("Time(1, 2)")).toThrow(RowBinaryTypeError);
+    expect(() => reader("Time(1, 2)")).toThrow(
+      /expects 1 argument\(s\), got 2/,
+    );
+  });
+
+  it("folds Time(1) to the Time64(1) reader", () => {
+    expect(
+      decode("Time(1)", [0x60, 0xe9, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00]),
+    ).toEqual([452960n, 1]);
+  });
+
+  it("still folds a bare Time as 4 bytes", () => {
+    expect(decode("Time", [0xf0, 0xb0, 0x00, 0x00])).toEqual(45296);
+  });
+
+  it("still folds Time64(1)", () => {
+    expect(
+      decode("Time64(1)", [0x60, 0xe9, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00]),
+    ).toEqual([452960n, 1]);
+  });
+
+  it("still folds Array(Int32)", () => {
+    const bytes = [0x02, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00];
+    expect(decode("Array(Int32)", bytes)).toEqual([1, 2]);
+  });
+
+  it("still folds Nullable(Int32)", () => {
+    expect(decode("Nullable(Int32)", [0x00, 0x07, 0x00, 0x00, 0x00])).toEqual(
+      7,
+    );
+  });
+
+  it("still folds Map(String, Int32)", () => {
+    expect(
+      decode("Map(String, Int32)", [0x01, 0x01, 0x61, 0x01, 0x00, 0x00, 0x00]),
+    ).toEqual(new Map([["a", 1]]));
+  });
+
+  it("still folds Decimal(9, 2)", () => {
+    expect(decode("Decimal(9, 2)", [0x96, 0x00, 0x00, 0x00])).toEqual([
+      150n,
+      2,
+    ]);
+  });
+
+  it("still folds DateTime64(3, 'UTC')", () => {
+    const bytes = [0x7b, 0x68, 0xe5, 0xcf, 0x8b, 0x01, 0x00, 0x00];
+    expect(decode("DateTime64(3, 'UTC')", bytes)).toEqual([
+      new Date(1700000000000),
+      123000000,
+    ]);
+  });
+
+  it("still folds FixedString(4)", () => {
+    expect(decode("FixedString(4)", [0x61, 0x62, 0x63, 0x64])).toEqual("abcd");
+  });
+
+  it("still folds QBit(Float32, 2)", () => {
+    const bytes = [0x02, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x40];
+    expect(decode("QBit(Float32, 2)", bytes)).toEqual([1, 2]);
+  });
+
+  it("still folds DateTime('UTC')", () => {
+    expect(decode("DateTime('UTC')", [0x00, 0xf1, 0x53, 0x65])).toEqual(
+      new Date(1700000000000),
+    );
+  });
+
+  it("still folds Date", () => {
+    expect(decode("Date", [0x20, 0x4e])).toEqual(new Date(1728000000000));
   });
 });

@@ -12,6 +12,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- The MySQL display-width rule no longer swallows the argument of a non-integer type whose name contains `INT`: `IntervalSecond(1)` and `Point(1)` now keep their argument in the AST instead of parsing as the bare type. Integer types are unaffected: `Int32(11)`, `UInt32(1)`, `INT(10) UNSIGNED` and `INT1(4)` still parse as before. ([#1289])
+
+[#1289]: https://github.com/ClickHouse/clickhouse-js/pull/1289
+
 # 0.1.3
 
 ## Migration Notes
