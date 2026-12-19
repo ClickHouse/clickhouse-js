@@ -224,7 +224,8 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
       query_id,
       role: params.role,
     });
-    const { controller, controllerCleanup } = this.getAbortController(params);
+    const { controller, controllerCleanup, attachResponse } =
+      this.getAbortController(params);
     // Accept-Encoding is sent whenever the server is asked to compress
     // (enable_http_compression), independent of whether the client decompresses;
     // the codec is the explicitly configured one, defaulting to gzip.
@@ -269,6 +270,10 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
           },
           "Query",
         );
+      // The caller can abort while reading the response, so the listener stays
+      // until the response stream is closed.
+      attachResponse(stream);
+      cleanupWhenClosed(stream, controllerCleanup);
       return {
         stream,
         summary,
@@ -277,6 +282,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         http_status_code,
       };
     } catch (err) {
+      controllerCleanup();
       controller.abort("Query HTTP request failed");
       this.logRequestError({
         op: "Query",
@@ -291,8 +297,6 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         },
       });
       throw err; // should be propagated to the user
-    } finally {
-      controllerCleanup();
     }
   }
 
@@ -496,20 +500,56 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
     return query_id || crypto.randomUUID();
   }
 
-  // a wrapper over the user's Signal to terminate the failed requests
+  // A wrapper over the user's signal. While the HTTP request is in flight, an
+  // abort cancels the request through `controller`. After the request is done
+  // (see `attachResponse`), the request and its socket are no longer touched
+  // (the socket may already belong to another request). Instead, an abort
+  // destroys the returned response stream with an `AbortError`, so that the
+  // consumer rejects even if the response was fully buffered.
   private getAbortController(params: { abort_signal?: AbortSignal }): {
     controller: AbortController;
     controllerCleanup: () => void;
+    attachResponse: (stream: Stream.Readable) => void;
   } {
     const controller = new AbortController();
+    let responseStream: Stream.Readable | undefined;
+    function failResponse(stream: Stream.Readable) {
+      if (stream.destroyed) {
+        return;
+      }
+      const err = new Error("The user aborted a request.", {
+        cause: params.abort_signal?.reason,
+      });
+      err.name = "AbortError";
+      // The caller may not be reading the stream yet (`query()` and `exec()`
+      // resolve before the body is consumed). Without an `error` listener,
+      // the error emitted by `destroy()` would be an uncaught exception.
+      // The error is still stored on the stream, so a later `text()`,
+      // `json()` or iteration rejects with it.
+      stream.on("error", () => {
+        // intentionally ignored: see above
+      });
+      stream.destroy(err);
+    }
     function onAbort() {
-      controller.abort();
+      if (responseStream === undefined) {
+        controller.abort();
+      } else {
+        failResponse(responseStream);
+      }
     }
     params.abort_signal?.addEventListener("abort", onAbort);
     return {
       controller,
       controllerCleanup: () => {
         params.abort_signal?.removeEventListener("abort", onAbort);
+      },
+      attachResponse: (stream) => {
+        responseStream = stream;
+        // aborted after the request was resolved, but before this point
+        if (params.abort_signal?.aborted) {
+          failResponse(stream);
+        }
       },
     };
   }
@@ -569,7 +609,8 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
       query_id,
     };
     const searchParams = toSearchParams(toSearchParamsOptions);
-    const { controller, controllerCleanup } = this.getAbortController(params);
+    const { controller, controllerCleanup, attachResponse } =
+      this.getAbortController(params);
     const tryDecompressResponseStream =
       params.op === "Exec"
         ? // allows disabling stream decompression for the `Exec` operation only
@@ -601,6 +642,16 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
           },
           params.op,
         );
+      if (params.op === "Command") {
+        // The response of `command()` is drained internally right away and the
+        // caller never reads it, so the listener is not needed after the headers.
+        controllerCleanup();
+      } else {
+        // The caller can abort while reading the response, so the listener
+        // stays until the response stream is closed.
+        attachResponse(stream);
+        cleanupWhenClosed(stream, controllerCleanup);
+      }
       return {
         stream,
         query_id,
@@ -609,6 +660,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         http_status_code,
       };
     } catch (err) {
+      controllerCleanup();
       controller.abort(`${params.op} HTTP request failed`);
       this.logRequestError({
         op: params.op,
@@ -622,8 +674,6 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         },
       });
       throw err; // should be propagated to the user
-    } finally {
-      controllerCleanup();
     }
   }
 
@@ -632,6 +682,15 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
     op: ConnOperation,
   ): Promise<RequestResult> {
     return this.socketPool.request(params, op);
+  }
+}
+
+/** Runs `cleanup` once the stream is closed (ended, errored or destroyed). */
+function cleanupWhenClosed(stream: Stream.Readable, cleanup: () => void) {
+  if (stream.closed || stream.destroyed) {
+    cleanup();
+  } else {
+    stream.once("close", cleanup);
   }
 }
 
