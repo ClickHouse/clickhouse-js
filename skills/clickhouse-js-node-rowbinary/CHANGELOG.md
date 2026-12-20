@@ -5,6 +5,14 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.2.2
+
+## Bug fixes
+
+- `parseDecimal` now throws a `RangeError` for text that is not a fixed-point decimal string (for example, scientific notation, a trailing sign, a hex prefix, or an empty string) instead of silently returning a different number. ([#1398])
+
+[#1398]: https://github.com/ClickHouse/clickhouse-js/pull/1398
+
 # 0.2.1
 
 ## Migration Notes
