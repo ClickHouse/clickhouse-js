@@ -62,6 +62,13 @@ function isBinaryDigit(c: string): boolean {
   return c === "0" || c === "1";
 }
 
+/// Value of a character that passed `isHexDigit`.
+function hexDigitValue(c: string): number {
+  if (c >= "0" && c <= "9") return c.charCodeAt(0) - "0".charCodeAt(0);
+  if (c >= "a" && c <= "f") return c.charCodeAt(0) - "a".charCodeAt(0) + 10;
+  return c.charCodeAt(0) - "A".charCodeAt(0) + 10;
+}
+
 function isWordFirst(c: string): boolean {
   return (
     (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_" || c === "$"
@@ -152,9 +159,23 @@ function decodeQuoted(input: string, pos: number, quote: string): DecodeResult {
   return { ok: false, out, error: "unterminated quoted literal", pos };
 }
 
+/// `TextDecoder` is a runtime global in every environment this package
+/// supports (Node >= 22 and all modern browsers), but it is not part of the
+/// `ES2022` lib this package compiles against. Declare just the slice used
+/// here, as `json.ts` does. `ignoreBOM` keeps a leading BOM in the decoded
+/// bytes part of the label instead of dropping it.
+declare const TextDecoder: new (
+  label?: string,
+  options?: { ignoreBOM?: boolean },
+) => { decode(input?: Uint8Array): string };
+
+const utf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+
 /// Decode a hexadecimal (`x'...'`) or binary (`b'...'`) string literal. The
-/// prefix starts at `pos` and is followed by a single quote. Each pair of hex
-/// digits or group of 8 bits becomes one byte.
+/// prefix starts at `pos` and is followed by a single quote. Mirrors the
+/// server's `hexStringDecode` / `binStringDecode`: an odd leading hexadecimal
+/// digit is a single low nibble, a leading partial group of bits is the first
+/// byte, and the resulting bytes are decoded as UTF-8.
 function decodePrefixedQuoted(
   input: string,
   pos: number,
@@ -162,75 +183,73 @@ function decodePrefixedQuoted(
 ): DecodeResult {
   const n = input.length;
   const isHex = prefix === "x" || prefix === "X";
-  let out = "";
   /// Skip the prefix and the opening quote.
-  let p = pos + 2;
+  const start = pos + 2;
+  let p = start;
 
-  if (isHex) {
-    let high = -1;
-    while (p < n && input[p] !== "'") {
-      const c = input[p] as string;
-      let value: number;
-      if (isDigit(c)) value = c.charCodeAt(0) - "0".charCodeAt(0);
-      else if (c >= "a" && c <= "f")
-        value = c.charCodeAt(0) - "a".charCodeAt(0) + 10;
-      else if (c >= "A" && c <= "F")
-        value = c.charCodeAt(0) - "A".charCodeAt(0) + 10;
-      else
-        return {
-          ok: false,
-          out,
-          error: "invalid hexadecimal string literal",
-          pos: p,
-        };
-      if (high < 0) high = value;
-      else {
-        out += String.fromCharCode(high * 16 + value);
-        high = -1;
-      }
-      ++p;
-    }
-    if (high >= 0)
+  while (p < n && input[p] !== "'") {
+    const valid = isHex
+      ? isHexDigit(input[p] as string)
+      : isBinaryDigit(input[p] as string);
+    if (!valid)
       return {
         ok: false,
-        out,
-        error: "hexadecimal string literal must have an even number of digits",
+        out: "",
+        error: isHex
+          ? "invalid hexadecimal string literal"
+          : "invalid binary string literal",
         pos: p,
       };
-  } else {
-    let byte = 0;
-    let bits = 0;
-    while (p < n && input[p] !== "'") {
-      const c = input[p] as string;
-      if (c !== "0" && c !== "1")
-        return {
-          ok: false,
-          out,
-          error: "invalid binary string literal",
-          pos: p,
-        };
-      byte = (byte << 1) | (c === "1" ? 1 : 0);
-      ++bits;
-      if (bits === 8) {
-        out += String.fromCharCode(byte);
-        byte = 0;
-        bits = 0;
-      }
-      ++p;
-    }
-    if (bits !== 0)
-      return {
-        ok: false,
-        out,
-        error: "binary string literal must have a multiple of 8 bits",
-        pos: p,
-      };
+    ++p;
   }
 
   if (p >= n)
-    return { ok: false, out, error: "unterminated quoted literal", pos: p };
+    return { ok: false, out: "", error: "unterminated quoted literal", pos: p };
 
-  return { ok: true, out, error: "", pos: p + 1 };
+  const bytes: number[] = [];
+  if (isHex) {
+    let q = start;
+    /// An odd number of digits starts with a single low nibble: `x'6'` is
+    /// the byte 0x06, and `x'4c3a9'` is 0x04, 0xc3, 0xa9.
+    if ((p - start) % 2 === 1) {
+      bytes.push(hexDigitValue(input[q] as string));
+      ++q;
+    }
+    while (q < p) {
+      bytes.push(
+        hexDigitValue(input[q] as string) * 16 +
+          hexDigitValue(input[q + 1] as string),
+      );
+      q += 2;
+    }
+  } else if (p !== start) {
+    /// The leading `(bits % 8)` bits form one byte. As in the server, a
+    /// leading partial group that is zero is only kept when no full bytes
+    /// follow it.
+    let q = start;
+    let left = 0;
+    let left_cnt = (p - start) % 8;
+    for (; left_cnt > 0; --left_cnt) {
+      left = (left << 1) | (input[q] === "1" ? 1 : 0);
+      ++q;
+    }
+    if (left !== 0 || q === p) bytes.push(left);
+    while (q < p) {
+      let byte = 0;
+      for (let i = 0; i < 8; ++i) {
+        byte = (byte << 1) | (input[q] === "1" ? 1 : 0);
+        ++q;
+      }
+      bytes.push(byte);
+    }
+  }
+
+  return {
+    ok: true,
+    out: utf8Decoder.decode(Uint8Array.from(bytes)),
+    error: "",
+    pos: p + 1,
+  };
 }
 
 /// Tokenize the whole input. The returned array always ends with an `End`

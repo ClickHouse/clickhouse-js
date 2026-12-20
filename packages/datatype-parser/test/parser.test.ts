@@ -206,12 +206,101 @@ describe("parseDataType", () => {
     }
   });
 
+  it("decodes hex and binary string literals as UTF-8", () => {
+    /// 0xC3 0xA9 is "é" in UTF-8; each byte must not become its own character.
+    expect(json("Enum8(x'c3a9' = 1, 'b' = 2)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "é", value: 1 },
+        { name: "b", value: 2 },
+      ],
+    });
+    expect(json("Enum8(b'1100001110101001' = 1, 'b' = 2)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "é", value: 1 },
+        { name: "b", value: 2 },
+      ],
+    });
+  });
+
+  it("accepts odd-length hex strings and partial-byte binary strings", () => {
+    /// The server's `hexStringDecode` reads an odd leading digit as one low
+    /// nibble, so `x'6'` is the byte 0x06. `x'4c3a9'` is 0x04 followed by the
+    /// UTF-8 bytes of "é".
+    expect(json("Enum8(x'6' = 5, 'b' = 6)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "\u0006", value: 5 },
+        { name: "b", value: 6 },
+      ],
+    });
+    expect(json("Enum8(x'4c3a9' = 1, 'b' = 2)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "\u0004é", value: 1 },
+        { name: "b", value: 2 },
+      ],
+    });
+    /// An empty hex string literal is the empty string.
+    expect(json("Enum8(x'' = 1, 'b' = 2)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "", value: 1 },
+        { name: "b", value: 2 },
+      ],
+    });
+    /// The server's `binStringDecode` reads the leading `(bits % 8)` bits as
+    /// the first byte: `b'0110000'` (7 bits) is 0x30, the character "0".
+    expect(json("Enum8(b'0110000' = 5)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [{ name: "0", value: 5 }],
+    });
+    /// A leading partial group of zero bits is dropped when full bytes
+    /// follow it, as on the server: the 9 bits `0` + `00000001` are 0x01.
+    expect(json("Enum8(b'000000001' = 5)")).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [{ name: "\u0001", value: 5 }],
+    });
+  });
+
+  it("strips underscores from float literals so the output is valid JSON", () => {
+    const r = parseDataType("Decimal(1_0.0, 2)");
+    expect(r.ok()).toBe(true);
+    const out = toJSON(r.ast!);
+    expect(() => JSON.parse(out)).not.toThrow();
+    expect(json("Decimal(1_0.0, 2)")).toEqual({
+      type: "DataType",
+      name: "Decimal",
+      arguments: [
+        { type: "Literal", value_type: "Float64", value: 10 },
+        { type: "Literal", value_type: "UInt64", value: "2" },
+      ],
+    });
+    expect(json("Decimal(-1_0.5e1_0, 2)")).toEqual({
+      type: "DataType",
+      name: "Decimal",
+      arguments: [
+        { type: "Literal", value_type: "Float64", value: -105000000000 },
+        { type: "Literal", value_type: "UInt64", value: "2" },
+      ],
+    });
+  });
+
   it("rejects malformed prefixed literals", () => {
     for (const typeStr of [
-      "Enum8(x'6' = 5)",
+      "Enum8(x'6g' = 5)",
+      "Enum8(x'6 = 5)",
+      "Enum8(b'012' = 5)",
       "FixedString(0x)",
       "FixedString(0b)",
-      "Enum8(b'0110000' = 5)",
     ]) {
       const r = parseDataType(typeStr);
       expect(r.ok(), `expected ${typeStr} to be rejected`).toBe(false);

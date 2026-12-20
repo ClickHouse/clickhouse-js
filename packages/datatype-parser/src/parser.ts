@@ -520,7 +520,10 @@ class Parser {
         ? "Int64"
         : "UInt64";
     if (this.cur().is_float) {
-      node.value = (negative ? "-" : "") + text;
+      /// The lexer keeps `_` digit separators in the raw lexeme, but a
+      /// Float64 `value` is written to JSON verbatim. Drop the separators so
+      /// that `Decimal(1_0.0, 2)` emits valid JSON.
+      node.value = (negative ? "-" : "") + text.replaceAll("_", "");
     } else {
       const value = parseIntegerLiteral(text);
 
