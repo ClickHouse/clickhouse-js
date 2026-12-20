@@ -83,4 +83,35 @@ describe("parseDecimal", () => {
     expect(parseDecimal("1.5", 4)).toEqual([15000n, 4]));
   it("truncates a fraction longer than the scale", () =>
     expect(parseDecimal("1.56789", 2)).toEqual([156n, 2]));
+  it("accepts a leading plus sign", () =>
+    expect(parseDecimal("+1.5", 2)).toEqual([150n, 2]));
+  it("accepts a missing integer part", () =>
+    expect(parseDecimal(".5", 2)).toEqual([50n, 2]));
+  it("accepts a missing fraction part", () =>
+    expect(parseDecimal("1.", 2)).toEqual([100n, 2]));
+});
+
+describe("parseDecimal validation", () => {
+  it("rejects scientific notation instead of dropping the exponent", () =>
+    expect(() => parseDecimal("1.5e2", 1)).toThrow(RangeError));
+  it("rejects an exponent after the kept fraction digits", () =>
+    expect(() => parseDecimal("1.25e3", 2)).toThrow(RangeError));
+  it("rejects a negative exponent instead of keeping the mantissa", () =>
+    expect(() => parseDecimal("1.2345e-7", 4)).toThrow(RangeError));
+  it("rejects a trailing sign", () =>
+    expect(() => parseDecimal("1.5-", 1)).toThrow(RangeError));
+  it("rejects a second sign", () =>
+    expect(() => parseDecimal("--1.5", 1)).toThrow(RangeError));
+  it("rejects a hexadecimal prefix", () =>
+    expect(() => parseDecimal("0x1.5", 1)).toThrow(RangeError));
+  it("rejects an empty string", () =>
+    expect(() => parseDecimal("", 2)).toThrow(RangeError));
+  it("rejects a lone sign", () =>
+    expect(() => parseDecimal("-", 2)).toThrow(RangeError));
+  it("rejects a lone decimal point", () =>
+    expect(() => parseDecimal(".", 2)).toThrow(RangeError));
+  it("rejects a second decimal point", () =>
+    expect(() => parseDecimal("1..5", 0)).toThrow(RangeError));
+  it("rejects trailing whitespace", () =>
+    expect(() => parseDecimal("1.5 ", 1)).toThrow(RangeError));
 });
