@@ -1,16 +1,15 @@
 import type { DataFormat, InsertValues, ValuesEncoder } from "../common/index";
-import { encodeJSON, type JSONHandling } from "../common/index";
+import {
+  defaultJSONHandling,
+  encodeJSON,
+  type JSONHandling,
+} from "../common/index";
 import { isStream } from "./stream";
 
 export class WebValuesEncoder implements ValuesEncoder<ReadableStream> {
   private readonly json: JSONHandling;
 
-  constructor(
-    jsonHandling: JSONHandling = {
-      parse: JSON.parse,
-      stringify: JSON.stringify,
-    },
-  ) {
+  constructor(jsonHandling: JSONHandling = defaultJSONHandling) {
     this.json = jsonHandling;
   }
 
