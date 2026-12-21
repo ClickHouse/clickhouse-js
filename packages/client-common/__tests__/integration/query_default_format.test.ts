@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, beforeEach } from "vitest";
 import {
   ClickHouseError,
   type ClickHouseClient,
@@ -151,12 +151,38 @@ describe("query() with default_format", () => {
     // Since 25.11, http_write_exception_in_output_format is 0 by default, and
     // the server reports this error as plain text. With the setting at 1,
     // most JSON-family formats report it as JSON.
+    const jsonErrors: ClickHouseSettings = {
+      http_write_exception_in_output_format: 1,
+    };
+
+    // Since 27.1 (ClickHouse/ClickHouse#136758), the server writes each
+    // string literal of the query as '[HIDDEN]' in a syntax-error message.
+    let hidesStringLiterals = false;
+    beforeAll(async () => {
+      const versionClient = createTestClient();
+      hidesStringLiterals = await isClickHouseVersionAtLeast(
+        versionClient,
+        27,
+        1,
+      );
+      await versionClient.close();
+    });
+
+    // If the setting did not reach the server, the run with it below would
+    // only repeat the run with the default settings.
+    it("sends http_write_exception_in_output_format to the server", async () => {
+      const rs = await client.query({
+        query:
+          "SELECT toUInt8(getSetting('http_write_exception_in_output_format')) AS v",
+        format: "JSONEachRow",
+        clickhouse_settings: jsonErrors,
+      });
+      expect(await rs.json()).toEqual([{ v: 1 }]);
+    });
+
     describe.each([
       ["the default settings", {}],
-      [
-        "http_write_exception_in_output_format",
-        { http_write_exception_in_output_format: 1 },
-      ],
+      ["http_write_exception_in_output_format", jsonErrors],
     ])("with %s", (_, clickhouse_settings: ClickHouseSettings) => {
       async function syntaxError(
         query: string,
@@ -177,29 +203,27 @@ describe("query() with default_format", () => {
         "is parsed for %s",
         async (format) => {
           const { message } = await syntaxError(`selec 'a"b'`, format);
-          // Since 27.1 (ClickHouse/ClickHouse#136758), the server writes each
-          // string literal of the query as '[HIDDEN]' in a syntax-error
-          // message.
-          if (await isClickHouseVersionAtLeast(client, 27, 1)) {
+          if (hidesStringLiterals) {
+            // This message has no `"`, so it cannot show JSON escaping.
             expect(message).toContain(`selec '[HIDDEN]'`);
           } else {
             expect(message).toContain(`selec 'a"b'`);
+            // no JSON escaping, whichever way the server wrote the error
+            expect(message).not.toContain('\\"');
           }
-          // no JSON escaping, whichever way the server wrote the error
-          expect(message).not.toContain('\\"');
         },
       );
 
-      // The server does not hide a quoted identifier, so this message has a
-      // `"` on every version. Since 27.1, this is the only test here that
-      // checks that the client decodes an error that the server sends as JSON.
-      // The space before the backtick is needed: the server hides a quoted
-      // part of the query that directly follows a word.
+      // The server does not hide a quoted identifier, so this message keeps
+      // its `"` and `\` on every version. Since 27.1, this is the only test
+      // here that checks that the client decodes an error that the server
+      // sends as JSON. The space before the backtick is needed: the server
+      // hides a quoted part of the query that directly follows a word.
       it.each(Object.keys(formats) as DataFormat[])(
         "is parsed for %s, with a quoted identifier",
         async (format) => {
-          const { message } = await syntaxError('selec `a"b`', format);
-          expect(message).toContain('selec `a"b`');
+          const { message } = await syntaxError('selec `a"b\\c`', format);
+          expect(message).toContain('selec `a"b\\c`');
           // no JSON escaping, whichever way the server wrote the error
           expect(message).not.toContain('\\"');
         },
