@@ -1,3 +1,11 @@
+# 1.26.1
+
+## Bug fixes
+
+- `ResultSet.stream()` and `ResultSet.json()` now fail with an error when the response ends inside a row, for example when a proxy ends the response early with a matching `Content-Length`. Before, the client returned the complete rows before the cut and ended with no error. A complete response in the streamable row formats always ends with a newline, so the bytes after the last newline show that the response was cut. Formats that can end without a newline (`Parquet` and `CustomSeparated*`) are not affected. ([#1405])
+
+[#1405]: https://github.com/ClickHouse/clickhouse-js/pull/1405
+
 # 1.26.0
 
 ## Migration Notes
