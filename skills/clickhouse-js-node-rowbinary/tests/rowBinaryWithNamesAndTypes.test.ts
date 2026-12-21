@@ -248,6 +248,39 @@ describe("decimals (width chosen by precision)", () => {
   });
 });
 
+describe("typeStringToReader: short Decimal forms (as the server reads them)", () => {
+  it("Decimal(9) reads as Decimal(9, 0)", async () => {
+    const s = await rowBinary("CAST(123456789 AS Decimal(9, 0))");
+    expect(typeStringToReader("Decimal(9)")(s)).toEqual([123456789n, 0]);
+    expect(s.pos).toBe(s.buf.length);
+  });
+
+  it("Decimal(38) reads as Decimal(38, 0) (Decimal128 width)", async () => {
+    const s = await rowBinary("CAST(42 AS Decimal(38, 0))");
+    expect(typeStringToReader("Decimal(38)")(s)).toEqual([42n, 0]);
+    expect(s.pos).toBe(s.buf.length);
+  });
+
+  it("bare Decimal reads as Decimal(10, 0) (Decimal64 width)", async () => {
+    const s = await rowBinary("CAST(1234567890 AS Decimal(10, 0))");
+    expect(typeStringToReader("Decimal")(s)).toEqual([1234567890n, 0]);
+    expect(s.pos).toBe(s.buf.length);
+  });
+
+  it("Nullable(Decimal(9)) and Array(Decimal) recurse into the short form", async () => {
+    const n = await rowBinary("CAST(7 AS Nullable(Decimal(9, 0)))");
+    expect(typeStringToReader("Nullable(Decimal(9))")(n)).toEqual([7n, 0]);
+    expect(n.pos).toBe(n.buf.length);
+
+    const a = await rowBinary("CAST([1, 2] AS Array(Decimal(10, 0)))");
+    expect(typeStringToReader("Array(Decimal)")(a)).toEqual([
+      [1n, 0],
+      [2n, 0],
+    ]);
+    expect(a.pos).toBe(a.buf.length);
+  });
+});
+
 describe("enums (resolve to the value's name)", () => {
   it("Enum8", async () => {
     expect(

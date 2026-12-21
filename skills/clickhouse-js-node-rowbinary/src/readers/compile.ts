@@ -257,10 +257,14 @@ function enumNameMap(node: Node): ReadonlyMap<number, string> {
   return map;
 }
 
-/** Folds `Decimal(P, S)` to the right width by precision P; scale S drives decoding. */
+/**
+ * Folds `Decimal(P, S)` to the right width by precision P; scale S drives decoding.
+ * Like the server, `Decimal(P)` means `Decimal(P, 0)` and a bare `Decimal` means `Decimal(10, 0)`.
+ */
 function decimalReader(node: Node): Reader<unknown> {
-  const precision = literalInt(requireArg(node, 0));
-  const scale = literalInt(requireArg(node, 1));
+  const precision =
+    node.arguments.length > 0 ? literalInt(node.arguments[0]!) : 10;
+  const scale = node.arguments.length > 1 ? literalInt(node.arguments[1]!) : 0;
   if (precision <= 9) return readDecimal32(scale);
   if (precision <= 18) return readDecimal64(scale);
   if (precision <= 38) return readDecimal128(scale);
