@@ -89,13 +89,13 @@ curl and Docker. Run the commands from the repository root.
    `users.xml`. If ports 8123 and 9000 are in use, map other ports and set
    `CLICKHOUSE_PORT_HTTP` and `CLICKHOUSE_PORT_TCP` for the next steps.
 
-   When the server answers (`curl localhost:8123/ping` prints `Ok.`), flush
-   its logs once. On a new server, the system log tables (`system.query_log`
-   and others) exist only after the first flush, and some tests read them. CI
-   does the same:
+   When the server answers (`/ping` prints `Ok.`), flush its logs once. On a
+   new server, the system log tables (`system.query_log` and others) exist
+   only after the first flush, and some tests read them. CI does the same:
 
    ```bash
-   curl -fsS localhost:8123/ --data-binary 'SYSTEM FLUSH LOGS'
+   curl -fsS "localhost:${CLICKHOUSE_PORT_HTTP:-8123}/ping"
+   curl -fsS "localhost:${CLICKHOUSE_PORT_HTTP:-8123}/" --data-binary 'SYSTEM FLUSH LOGS'
    ```
 
 3. Get the upstream tests of the same version:
@@ -307,8 +307,8 @@ again.
 - A new push to a PR cancels the older run of that PR. Nightly, manual and
   push runs do not cancel each other.
 - Each job starts the stock server image of the pinned version with
-  `CLICKHOUSE_SKIP_USER_SETUP=1` and the host name of the runner, as in step 2
-  of "Run the tests locally".
+  `CLICKHOUSE_SKIP_USER_SETUP=1` and the host name of the runner, and flushes
+  its logs once when it answers, as in step 2 of "Run the tests locally".
 - Each failed test fails its job. The script turns off the runner's retries
   (`--dont_retry_failures`). A failed job uploads an artifact with the output
   of the runner and its diffs, the `.stdout` and `.stderr` files of the failed
