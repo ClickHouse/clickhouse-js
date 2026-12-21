@@ -36,6 +36,14 @@ export function createJSONEachRowErrorDetector(
   };
 }
 
+/** Creates the error for a response that ended with `trailingBytes` bytes
+ *  after the last newline of a row format that always ends with `\n`. */
+export function incompleteRowError(trailingBytes: number): Error {
+  return new Error(
+    `Response stream ended mid-row: ${trailingBytes} trailing byte(s) after the last newline`,
+  );
+}
+
 /**
  * After 25.11, a newline error character is preceded by a caret return
  * this is a strong indication that we have an exception in the stream.

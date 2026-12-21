@@ -145,9 +145,12 @@ describe("[Node.js] mid-stream errors with a slow consumer", () => {
     expect(error).toMatchObject({ code: "395" });
   });
 
-  it("drops an incomplete data row at the end of the body, as before", async () => {
-    const { rs } = makeResultSet(bufferSource([rows + '{"n":3}']));
-    expect(await rs.json()).toEqual([{ n: 1 }, { n: 2 }]);
+  it("rejects an incomplete data row at the end of the body", async () => {
+    const { rs, log_error } = makeResultSet(bufferSource([rows + '{"n":3}']));
+    await expect(rs.json()).rejects.toThrow(
+      "Response stream ended mid-row: 7 trailing byte(s) after the last newline",
+    );
+    expect(log_error).toHaveBeenCalledTimes(1);
   });
 
   it("ignores the data after the error", async () => {
