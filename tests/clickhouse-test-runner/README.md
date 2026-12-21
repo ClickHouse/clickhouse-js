@@ -89,6 +89,15 @@ curl and Docker. Run the commands from the repository root.
    `users.xml`. If ports 8123 and 9000 are in use, map other ports and set
    `CLICKHOUSE_PORT_HTTP` and `CLICKHOUSE_PORT_TCP` for the next steps.
 
+   When the server answers (`curl localhost:8123/ping` prints `Ok.`), flush
+   its logs once. On a new server, the system log tables (`system.query_log`
+   and others) exist only after the first flush, and some tests read them. CI
+   does the same:
+
+   ```bash
+   curl -fsS localhost:8123/ --data-binary 'SYSTEM FLUSH LOGS'
+   ```
+
 3. Get the upstream tests of the same version:
 
    ```bash
@@ -244,9 +253,9 @@ the top of the file, and `Tests:` of each group that changed.
 
 4. Run the new tests again, two or more times, with a higher `-j` than CI
    (CI uses `-j 4`), on a fresh server (`docker rm -fv
-clickhouse-upstream-tests`, then the `docker run` of step 2 of "Run the
-   tests locally"). For example, a test that reads `system.query_log` can
-   depend on the queries of other tests.
+clickhouse-upstream-tests`, then step 2 of "Run the tests locally": the
+   `docker run` and the `SYSTEM FLUSH LOGS`). For example, a test that reads
+   `system.query_log` can depend on the queries of other tests.
 
 5. Run the `passthrough` tests that pass with `TEST_RUNNER_BACKEND=rowbinary`
    and `TEST_RUNNER_BACKEND=json` too, and do the same steps for
