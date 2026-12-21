@@ -18,6 +18,7 @@ import {
   recordSpanError,
 } from "./common/index";
 import {
+  formatEndsWithNewline,
   isNotStreamableJSONFamily,
   isStreamableJSONFamily,
   RecordsJSONFormats,
@@ -27,7 +28,10 @@ import { Buffer } from "buffer";
 import type { Readable, TransformCallback } from "stream";
 import Stream, { Transform } from "stream";
 import { getAsText, withoutLeadingBOM } from "./utils";
-import { createJSONEachRowErrorDetector } from "./common/utils/stream";
+import {
+  createJSONEachRowErrorDetector,
+  incompleteRowError,
+} from "./common/utils/stream";
 
 const NEWLINE = 0x0a as const;
 
@@ -429,6 +433,9 @@ export class ResultSet<
           );
           return error === undefined ? callback() : failAfterRows(error);
         }
+        // The bytes after the last newline. In a format whose complete
+        // response ends with a newline, they show that the response was cut.
+        let trailingBytes = 0;
         if (undecidedBytes !== undefined) {
           // The bytes are a row, its `\r\n`, and the start of a possible
           // exception block opening (see `matchExceptionBlockStart`).
@@ -443,7 +450,7 @@ export class ResultSet<
               const idx = undecidedBytes.indexOf(NEWLINE, lastIdx);
               if (idx === -1) {
                 // The bytes after the last newline are not a complete row.
-                // They are dropped, the same as `incompleteChunks` at the end.
+                trailingBytes = undecidedBytes.length - lastIdx;
                 break;
               }
               rows.push(toRow(undecidedBytes.subarray(lastIdx, idx)));
@@ -469,18 +476,27 @@ export class ResultSet<
             this.push(rows);
           }
         }
-        if (detectJSONError !== undefined && incompleteChunks.length > 0) {
-          // An error row is the last row, and the server can end the
-          // response without a newline after it.
-          const error = detectJSONError(
-            Buffer.concat(incompleteChunks).toString(),
-          );
-          if (error !== undefined) {
-            return failAfterRows(error);
+        if (incompleteChunks.length > 0) {
+          if (detectJSONError !== undefined) {
+            // An error row is the last row, and the server can end the
+            // response without a newline after it.
+            const trailing = Buffer.concat(incompleteChunks);
+            trailingBytes += trailing.length;
+            const error = detectJSONError(trailing.toString());
+            if (error !== undefined) {
+              return failAfterRows(error);
+            }
+          } else {
+            for (const chunk of incompleteChunks) {
+              trailingBytes += chunk.length;
+            }
           }
         }
         if (sourceError !== undefined) {
           return failAfterRows(sourceError);
+        }
+        if (trailingBytes > 0 && formatEndsWithNewline(resultSet.format)) {
+          return failAfterRows(incompleteRowError(trailingBytes));
         }
         callback();
       },

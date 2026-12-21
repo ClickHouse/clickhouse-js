@@ -145,6 +145,7 @@ export {
   isSupportedRawFormat,
   isStreamableJSONFamily,
   isNotStreamableJSONFamily,
+  formatEndsWithNewline,
   validateStreamFormat,
 } from "./data_formatter";
 export {

@@ -75,10 +75,9 @@ describe("[Web] mid-stream errors with a slow consumer", () => {
     expect(error).toMatchObject({ code: "395" });
   });
 
-  it("drops an incomplete data row at the end of the body, as before", async () => {
-    expect(await makeResultSet([rows + '{"n":3}']).json()).toEqual([
-      { n: 1 },
-      { n: 2 },
-    ]);
+  it("rejects an incomplete data row at the end of the body", async () => {
+    await expect(makeResultSet([rows + '{"n":3}']).json()).rejects.toThrow(
+      "Response stream ended mid-row: 7 trailing byte(s) after the last newline",
+    );
   });
 });

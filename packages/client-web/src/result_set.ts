@@ -16,13 +16,17 @@ import {
   recordSpanError,
 } from "./common/index";
 import {
+  formatEndsWithNewline,
   isNotStreamableJSONFamily,
   isStreamableJSONFamily,
   RecordsJSONFormats,
   validateStreamFormat,
 } from "./common/index";
 import { getAsText, withoutLeadingBOM } from "./utils";
-import { createJSONEachRowErrorDetector } from "./common/utils/stream";
+import {
+  createJSONEachRowErrorDetector,
+  incompleteRowError,
+} from "./common/utils/stream";
 
 const NEWLINE = 0x0a as const;
 
@@ -378,6 +382,9 @@ export class ResultSet<
           controller.error(err);
           return;
         }
+        // The bytes after the last newline. In a format whose complete
+        // response ends with a newline, they show that the response was cut.
+        let trailingBytes = 0;
         if (undecidedBytes !== undefined) {
           // The response ended before these bytes could complete an exception
           // block opening. Without the tag, they cannot be told from data, so
@@ -387,8 +394,8 @@ export class ResultSet<
           while (true) {
             const idx = undecidedBytes.indexOf(NEWLINE, lastIdx);
             if (idx === -1) {
-              // The bytes after the last newline are not a complete row. They
-              // are dropped, the same as `incompleteChunks` at the end.
+              // The bytes after the last newline are not a complete row.
+              trailingBytes = undecidedBytes.length - lastIdx;
               break;
             }
             rows.push(toRow(undecidedBytes.subarray(lastIdx, idx)));
@@ -397,7 +404,8 @@ export class ResultSet<
           this.addSpanRows(rows.length);
           controller.enqueue(rows);
         }
-        if (detectJSONError !== undefined && incompleteChunks.length > 0) {
+        trailingBytes += totalIncompleteLength;
+        if (detectJSONError !== undefined && totalIncompleteLength > 0) {
           // An error row is the last row, and the server can end the
           // response without a newline after it.
           const error = detectJSONError(
@@ -408,6 +416,12 @@ export class ResultSet<
             controller.error(error);
             return;
           }
+        }
+        if (trailingBytes > 0 && formatEndsWithNewline(this.format)) {
+          const error = incompleteRowError(trailingBytes);
+          this.finishSpan(error);
+          controller.error(error);
+          return;
         }
         // The readable side of the transform completes when the source
         // stream is fully consumed - finalize the query span.

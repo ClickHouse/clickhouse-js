@@ -42,6 +42,16 @@ export const StreamableFormats = [
   ...SupportedRawFormats,
 ] as const;
 
+/** Streamable formats whose response can end with bytes other than `\n`.
+ *  `Parquet` is binary. `CustomSeparated` and its variants can change the row
+ *  and result delimiters, for example with `format_custom_result_after_delimiter`. */
+const FormatsWithoutTrailingNewline = [
+  "Parquet",
+  "CustomSeparated",
+  "CustomSeparatedWithNames",
+  "CustomSeparatedWithNamesAndTypes",
+] as const;
+
 /** CSV, TSV, etc. - can be streamed, but cannot be decoded as JSON. */
 export type RawDataFormat = (typeof SupportedRawFormats)[number];
 
@@ -91,6 +101,15 @@ export function isStreamableJSONFamily(
 
 export function isSupportedRawFormat(dataFormat: DataFormat) {
   return (SupportedRawFormats as readonly string[]).includes(dataFormat);
+}
+
+/** Whether a complete response in this streamable format always ends with
+ *  `\n`, also with CRLF row endings and `output_format_json_array_of_rows`.
+ *  If it does, the bytes after the last `\n` show that the response was cut. */
+export function formatEndsWithNewline(format: unknown): boolean {
+  return !(FormatsWithoutTrailingNewline as readonly unknown[]).includes(
+    format,
+  );
 }
 
 export function validateStreamFormat(
