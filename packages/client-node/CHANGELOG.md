@@ -2,7 +2,7 @@
 
 ## Bug fixes
 
-- (Node.js only) When ClickHouse rejects a streaming `insert()`, a failed write could hide the server error. The client now reads the error response and keeps the exception code from the headers if the write cuts the response short. If no response arrives, the client still reports the network error. ([#1400])
+- (Node.js only) When ClickHouse rejects a streaming `insert()`, a failed write could hide the server error. The client now keeps the server exception even when buffered writes fail after the input ends. If the body is cut short, it uses the exception code from the response header. If no response arrives, the client still reports the network error. ([#1400])
 
 [#1400]: https://github.com/ClickHouse/clickhouse-js/pull/1400
 

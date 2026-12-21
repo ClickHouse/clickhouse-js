@@ -184,7 +184,7 @@ export class SocketPool {
     const request = this.createClientRequest(params);
     const request_id = this.getNewRequestId();
     return new Promise((resolve, reject) => {
-      let requestClosedFirst = false;
+      let requestClosedWithoutInputError = false;
       let rejectedInput: Stream.Readable | undefined;
       let uploadError: Error | undefined;
 
@@ -211,7 +211,7 @@ export class SocketPool {
         const requestClosed =
           "code" in error &&
           error.code === "ERR_STREAM_PREMATURE_CLOSE" &&
-          requestClosedFirst;
+          requestClosedWithoutInputError;
         if (!writeFailed && !requestClosed) {
           return false;
         }
@@ -381,33 +381,37 @@ export class SocketPool {
         }
 
         if (isFailedResponse && !ignoreErrorResponse) {
+          if (op === "Insert" && isStream(params.body)) {
+            rejectedInput = params.body;
+          }
+          const header = _response.headers["x-clickhouse-exception-code"];
+          const code =
+            rejectedInput && typeof header === "string" && /^\d+$/.test(header)
+              ? header
+              : undefined;
+          let error: unknown;
           try {
-            if (op === "Insert" && isStream(params.body)) {
-              rejectedInput = params.body;
-            }
-            const errorMessage = await getAsText(responseStream);
-            const err = enhanceStackTrace(
-              parseError(errorMessage),
-              currentStackTrace,
-            );
-            reject(err);
+            const parsed = parseError(await getAsText(responseStream));
+            // Without a content length, a truncated body can also end normally.
+            error =
+              code && !(parsed instanceof ClickHouseError)
+                ? new ClickHouseError({ code, message: parsed.message })
+                : parsed;
           } catch (e) {
-            // A failed write can also cut off the response body. In that
-            // case ClickHouse's header still identifies the server error.
-            const code = _response.headers["x-clickhouse-exception-code"];
-            const error =
-              uploadError && typeof code === "string" && /^\d+$/.test(code)
+            // Input cleanup can delay the pipeline callback past the read error.
+            error =
+              code && (uploadError || requestClosedWithoutInputError)
                 ? new ClickHouseError({
                     code,
                     message: `ClickHouse returned error ${code} before the response was interrupted.`,
                   })
                 : (uploadError ?? e);
-            reject(
-              error instanceof Error
-                ? enhanceStackTrace(error, currentStackTrace)
-                : error,
-            );
           }
+          reject(
+            error instanceof Error
+              ? enhanceStackTrace(error, currentStackTrace)
+              : error,
+          );
         } else {
           return resolve({
             stream: responseStream,
@@ -438,9 +442,11 @@ export class SocketPool {
       }
 
       function onClose(): void {
-        // The input must still be open. Legacy streams don't expose
-        // destroyed, so preserve their original close error.
-        requestClosedFirst = rejectedInput?.destroyed === false;
+        // The input may already have ended normally while the request
+        // still has buffered writes. Keep a premature input close visible.
+        requestClosedWithoutInputError =
+          rejectedInput?.destroyed === false ||
+          (rejectedInput?.readableEnded === true && !rejectedInput.errored);
         // Adapter uses 'close' event to clean up listeners after the successful response.
         // It's necessary in order to handle 'abort' and 'timeout' events while response is streamed.
         // It's always the last event, according to https://nodejs.org/docs/latest-v14.x/api/http.html#http_http_request_url_options_callback

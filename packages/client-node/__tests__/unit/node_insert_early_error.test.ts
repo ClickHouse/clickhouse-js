@@ -245,6 +245,95 @@ describe("[Node.js] insert with an early server error", () => {
     },
   );
 
+  it("keeps the code when a close-delimited response ends with a partial error", async () => {
+    const server = Http.createServer((incoming, outgoing) => {
+      incoming.on("end", () => {
+        // Without chunking or Content-Length, EOF looks like a complete response.
+        outgoing.useChunkedEncodingByDefault = false;
+        outgoing.writeHead(404, {
+          Connection: "close",
+          "X-ClickHouse-Exception-Code": "60",
+        });
+        outgoing.write("Code: 60. DB::");
+        outgoing.end();
+      });
+      incoming.resume();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("No port");
+    const connection = buildHttpConnection({
+      url: new URL(`http://127.0.0.1:${address.port}`),
+      request_timeout: 1500,
+    });
+    try {
+      const result = connection.insert({
+        query: "INSERT INTO missing_table FORMAT CSV",
+        values: Stream.Readable.from([Buffer.from("one\n")]),
+      });
+      await expect(result).rejects.toBeInstanceOf(ClickHouseError);
+      await expect(result).rejects.toMatchObject({
+        code: "60",
+        message: "Code: 60. DB::",
+      });
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      await connection.close();
+    }
+  });
+
+  it("uses the received exception code before async input cleanup finishes", async () => {
+    let finishCleanup!: () => void;
+    const input = new Stream.Readable({
+      read() {},
+      destroy(error, done) {
+        finishCleanup = () => done(error);
+      },
+    });
+    const { request, response, result, closed } = await startInsert(
+      false,
+      undefined,
+      input,
+    );
+    Object.assign(response.headers, { "x-clickhouse-exception-code": "60" });
+    request.emit("response", response);
+    response.write("Code: 60. DB::");
+    request.destroy();
+    await once(request, "close");
+    try {
+      expect(input.destroyed).toBe(true);
+      expect(input.closed).toBe(false);
+      response.destroy(new Error("aborted"));
+      const error = await result;
+      expect(error).toBeInstanceOf(ClickHouseError);
+      expect(error).toMatchObject({ code: "60", type: undefined });
+    } finally {
+      finishCleanup();
+      await closed;
+    }
+  });
+
+  it("keeps a server exception after input EOF with request writes outstanding", async () => {
+    const input = Stream.Readable.from([Buffer.from("one\n")]);
+    const { request, response, result, closed } = await startInsert(
+      false,
+      undefined,
+      input,
+    );
+    await closed;
+    expect(input.readableEnded).toBe(true);
+    expect(input.errored).toBeNull();
+    expect(request.writableFinished).toBe(false);
+    request.emit("response", response);
+    request.destroy();
+    await once(request, "close");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    response.end(exception);
+    expect(await result).toMatchObject({ code: "60", type: "UNKNOWN_TABLE" });
+  });
+
   it("can time out while reading the server error", async () => {
     const { request, socket, response, result } = await startInsert();
     request.emit("response", response);
