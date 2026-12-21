@@ -160,12 +160,15 @@ describe("query() with default_format", () => {
     let hidesStringLiterals = false;
     beforeAll(async () => {
       const versionClient = createTestClient();
-      hidesStringLiterals = await isClickHouseVersionAtLeast(
-        versionClient,
-        27,
-        1,
-      );
-      await versionClient.close();
+      try {
+        hidesStringLiterals = await isClickHouseVersionAtLeast(
+          versionClient,
+          27,
+          1,
+        );
+      } finally {
+        await versionClient.close();
+      }
     });
 
     // If the setting did not reach the server, the run with it below would
@@ -215,15 +218,16 @@ describe("query() with default_format", () => {
       );
 
       // The server does not hide a quoted identifier, so this message keeps
-      // its `"` and `\` on every version. Since 27.1, this is the only test
-      // here that checks that the client decodes an error that the server
-      // sends as JSON. The space before the backtick is needed: the server
-      // hides a quoted part of the query that directly follows a word.
+      // its `"`, `\` and `/` on every version. In JSON, the server escapes
+      // each of them. Since 27.1, this is the only test here that checks that
+      // the client decodes an error that the server sends as JSON. The space
+      // before the backtick is needed: the server hides a quoted part of the
+      // query that directly follows a word.
       it.each(Object.keys(formats) as DataFormat[])(
         "is parsed for %s, with a quoted identifier",
         async (format) => {
-          const { message } = await syntaxError('selec `a"b\\c`', format);
-          expect(message).toContain('selec `a"b\\c`');
+          const { message } = await syntaxError('selec `a"b\\c/d`', format);
+          expect(message).toContain('selec `a"b\\c/d`');
           // no JSON escaping, whichever way the server wrote the error
           expect(message).not.toContain('\\"');
         },
