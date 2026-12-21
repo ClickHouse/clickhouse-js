@@ -149,11 +149,15 @@ export class ClickHouseError extends Error {
   }
 }
 
-/** With an output format of the JSON family, the server can report an error in that format
- *  instead of as plain text. Version 24.8 does this for every error. Later versions do this for an
- *  error that occurs while the server writes the result (`http_write_exception_in_output_format`,
- *  enabled by default). The exception is then one JSON value in the body. Other rows (column names,
- *  types, data) can come before it. These are the known shapes:
+/** With an output format of the JSON family and `http_write_exception_in_output_format` enabled,
+ *  the server can report an error in that format instead of as plain text. This includes an error
+ *  that occurs before the query runs, for example a syntax error, and an error that occurs while
+ *  the server writes the result. The setting is 1 by default in ClickHouse 23.9 to 25.10 and 0 by
+ *  default since 25.11. On 25.11 and later with the default settings, an error before the query
+ *  runs is plain text, and an error that occurs while the server writes the result is a tagged
+ *  `__exception__` block. When the server reports the error in the JSON format, the exception is
+ *  one JSON value in the body. Other rows (column names, types, data) can come before it. These
+ *  are the known shapes:
  *  - `{"exception": "<text>"}` for JSONEachRow and the other object-per-row formats;
  *  - a document with a top-level `exception` key for JSON, JSONCompact, JSONObjectEachRow, ...;
  *  - `["<text>"]` for JSONCompactEachRow and its `...WithNames[AndTypes]` variants, after the header rows;
