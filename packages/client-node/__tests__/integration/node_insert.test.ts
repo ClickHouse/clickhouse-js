@@ -3,6 +3,7 @@ import { describe, it, beforeEach, afterEach, expect } from "vitest";
 import { createSimpleTable } from "@test/fixtures/simple_table";
 import { createTestClient } from "@test/utils/client";
 import { guid } from "@test/utils/guid";
+import { isOnEnv, TestEnv } from "@test/utils/test_env";
 import Stream from "stream";
 
 describe("[Node.js] insert", () => {
@@ -12,6 +13,37 @@ describe("[Node.js] insert", () => {
   afterEach(async () => {
     await client.close();
   });
+
+  // #1351 needs a direct connection. A proxy can buffer the whole upload.
+  it.skipIf(!isOnEnv(TestEnv.LocalSingleNode))(
+    "reports a missing table before the input stream ends",
+    async () => {
+      client = createTestClient({
+        keep_alive: { enabled: false },
+        request_timeout: 5000,
+      });
+      const values = new Stream.PassThrough();
+      const closed = new Promise<void>((resolve) =>
+        values.once("close", resolve),
+      );
+      // Send more than max_query_size so ClickHouse can parse the query
+      // without waiting for the end of the input.
+      values.write(Buffer.alloc(16 * 1024, "1\n"));
+      try {
+        await expect(
+          client.insert({
+            table: `missing_${guid()}`,
+            format: "CSV",
+            values,
+            clickhouse_settings: { max_query_size: "4096" },
+          }),
+        ).rejects.toMatchObject({ code: "60", type: "UNKNOWN_TABLE" });
+        await closed;
+      } finally {
+        values.destroy();
+      }
+    },
+  );
 
   describe("without request compression", () => {
     beforeEach(async () => {
