@@ -1,3 +1,15 @@
+# 1.26.1
+
+## Migration Notes
+
+- (Node.js only) `createClient` now throws when the `tls` option has only one of `cert` and `key`, and the client uses an `https:` URL without a custom `http_agent`. Before, such a configuration connected without a client certificate. If your server does not need a client certificate, remove `cert` or `key` and keep only `ca_cert`. If it needs one, set both `cert` and `key`. ([#1344])
+
+## Bug fixes
+
+- (Node.js only) `createClient` now throws an error when the `tls` option has only one of `cert` and `key`. Before, the client sent no client certificate and gave no error. A server that needs a client certificate then closed the connection with `ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED`. A server that does not need one accepted the connection. Such a program now fails at `createClient`. Set both `cert` and `key` for mutual TLS, or only `ca_cert` for basic TLS. ([#1344])
+
+[#1344]: https://github.com/ClickHouse/clickhouse-js/pull/1344
+
 # 1.26.0
 
 ## Migration Notes

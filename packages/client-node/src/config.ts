@@ -22,6 +22,7 @@ import { NodeValuesEncoder } from "./utils";
 
 export type NodeClickHouseClientConfigOptions =
   BaseClickHouseClientConfigOptions & {
+    /** Set `cert` and `key` together for mutual TLS, or only `ca_cert` for basic TLS. */
     tls?: BasicTLSOptions | MutualTLSOptions;
     /** HTTP Keep-Alive related settings */
     keep_alive?: {
@@ -164,6 +165,24 @@ function ensureResponseCodecSupported(value: CompressionMethod): void {
   }
 }
 
+/** Fails fast at client creation when the `tls` option has only one of `cert`
+ *  and `key`. Without both, Node.js sends no client certificate, and a server
+ *  that requires one rejects the connection with an unclear TLS error. */
+function ensureTLSCertAndKeySetTogether(
+  tls: BasicTLSOptions | MutualTLSOptions,
+): void {
+  const hasCert = "cert" in tls && Boolean(tls.cert);
+  const hasKey = "key" in tls && Boolean(tls.key);
+  if (hasCert !== hasKey) {
+    const set = hasCert ? "tls.cert" : "tls.key";
+    const missing = hasCert ? "tls.key" : "tls.cert";
+    throw new Error(
+      `${set} is set but ${missing} is not. ` +
+        "Set both for mutual TLS, or only tls.ca_cert for basic TLS.",
+    );
+  }
+}
+
 export const NodeConfigImpl: Required<
   ImplementationDetails<Stream.Readable>["impl"]
 > = {
@@ -211,6 +230,13 @@ export const NodeConfigImpl: Required<
     }
     let tls: TLSParams | undefined = undefined;
     if (nodeConfig.tls !== undefined) {
+      // NodeConnectionFactory.create uses `tls` only with an `https:` URL and no `http_agent`.
+      if (
+        nodeConfig.http_agent === undefined &&
+        params.url.protocol === "https:"
+      ) {
+        ensureTLSCertAndKeySetTogether(nodeConfig.tls);
+      }
       if ("cert" in nodeConfig.tls && "key" in nodeConfig.tls) {
         tls = {
           type: "Mutual",
