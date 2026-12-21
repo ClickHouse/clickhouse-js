@@ -70,6 +70,32 @@ describe("data types", () => {
     await insertAndAssert(table, values);
   });
 
+  it("should insert NaN, Infinity and -Infinity in JSONEachRow", async () => {
+    const table = await createTableWithFields(
+      client,
+      "f64 Float64, f32 Float32, n64 Nullable(Float64), arr Array(Float64)",
+    );
+    const values = [
+      { f64: NaN, f32: NaN, n64: NaN, arr: [NaN, 1.5] },
+      { f64: Infinity, f32: Infinity, n64: Infinity, arr: [Infinity] },
+      { f64: -Infinity, f32: -Infinity, n64: -Infinity, arr: [-Infinity] },
+    ];
+    await insertData(table, values);
+    const result = await client
+      .query({
+        query: `SELECT toString(f64) AS f64, toString(f32) AS f32, toString(n64) AS n64, toString(arr) AS arr
+                FROM ${table}
+                ORDER BY id ASC`,
+        format: "JSONEachRow",
+      })
+      .then((r) => r.json());
+    expect(result).toEqual([
+      { f64: "nan", f32: "nan", n64: "nan", arr: "[nan,1.5]" },
+      { f64: "inf", f32: "inf", n64: "inf", arr: "[inf]" },
+      { f64: "-inf", f32: "-inf", n64: "-inf", arr: "[-inf]" },
+    ]);
+  });
+
   it("should work with boolean", async () => {
     const values = [{ b: true }, { b: false }];
     const table = await createTableWithFields(client, "b Boolean");

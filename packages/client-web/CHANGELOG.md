@@ -1,3 +1,11 @@
+# 1.26.1
+
+## Bug fixes
+
+- `client.insert()` with JSON formats now encodes the non-finite numbers `NaN`, `Infinity` and `-Infinity` as the strings `"NaN"`, `"Infinity"` and `"-Infinity"`. ClickHouse reads these strings into `Float32`, `Float64`, `Nullable(...)` and `Array(...)` columns as `nan`, `inf` and `-inf`. Before, the default `JSON.stringify` encoded them as `null`, and the server stored `0`, the column default or `NULL` with no error. A custom `json.stringify` in the client config still replaces the default. ([#1399])
+
+[#1399]: https://github.com/ClickHouse/clickhouse-js/pull/1399
+
 # 1.26.0
 
 ## Migration Notes

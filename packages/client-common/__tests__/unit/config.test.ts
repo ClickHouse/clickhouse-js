@@ -5,6 +5,7 @@ import type {
 } from "../../src/index";
 import {
   ClickHouseLogLevel,
+  defaultJSONHandling,
   getConnectionParams,
   LogWriter,
   numberConfigURLValue,
@@ -382,7 +383,7 @@ describe("config", () => {
         http_headers: {},
         json: {
           parse: JSON.parse,
-          stringify: JSON.stringify,
+          stringify: defaultJSONHandling.stringify,
         },
       });
     });
@@ -487,7 +488,7 @@ describe("config", () => {
         application_id: "my_app",
         json: {
           parse: JSON.parse,
-          stringify: JSON.stringify,
+          stringify: defaultJSONHandling.stringify,
         },
       });
     });
@@ -562,7 +563,7 @@ describe("config", () => {
         http_headers: {},
         json: {
           parse: JSON.parse,
-          stringify: JSON.stringify,
+          stringify: defaultJSONHandling.stringify,
         },
       });
     });

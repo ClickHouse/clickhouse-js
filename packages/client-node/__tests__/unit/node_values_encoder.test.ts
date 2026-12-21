@@ -5,6 +5,7 @@ import type {
   InputJSON,
   InputJSONObjectEachRow,
 } from "@clickhouse/client-common";
+import { defaultJSONHandling } from "@clickhouse/client-common";
 import Stream from "stream";
 import { NodeValuesEncoder } from "../../src/utils";
 
@@ -288,6 +289,16 @@ describe("[Node.js] ValuesEncoder", () => {
         encoded += chunk;
       }
       expect(encoded).toEqual(JSON.stringify(values) + "\n");
+    });
+
+    it("should encode non-finite numbers as strings with the default JSON handling", () => {
+      const defaultEncoder = new NodeValuesEncoder(defaultJSONHandling);
+      const values = [
+        { f64: NaN, f32: Infinity, n64: -Infinity, arr: [NaN, 1.5] },
+      ];
+      expect(defaultEncoder.encodeValues(values, "JSONEachRow")).toEqual(
+        '{"f64":"NaN","f32":"Infinity","n64":"-Infinity","arr":["NaN",1.5]}\n',
+      );
     });
 
     it("should fail when we try to encode an unknown type of input", async () => {

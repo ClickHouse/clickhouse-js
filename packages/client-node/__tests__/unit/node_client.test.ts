@@ -8,6 +8,7 @@ import {
   DefaultLogger,
   LogWriter,
   ClickHouseLogLevel,
+  defaultJSONHandling,
 } from "@clickhouse/client-common";
 import { createClient } from "../../src";
 import {
@@ -95,7 +96,7 @@ describe("[Node.js] createClient", () => {
           ...params,
           json: {
             parse: JSON.parse,
-            stringify: JSON.stringify,
+            stringify: defaultJSONHandling.stringify,
           },
         },
         tls: undefined,
@@ -131,7 +132,7 @@ describe("[Node.js] createClient", () => {
           url: new URL("https://my.host:8443/my_proxy"),
           json: {
             parse: JSON.parse,
-            stringify: JSON.stringify,
+            stringify: defaultJSONHandling.stringify,
           },
         },
         tls: undefined,
@@ -171,7 +172,7 @@ describe("[Node.js] createClient", () => {
           auth: { username, password, type: "Credentials" },
           json: {
             parse: JSON.parse,
-            stringify: JSON.stringify,
+            stringify: defaultJSONHandling.stringify,
           },
         },
         tls: undefined,
