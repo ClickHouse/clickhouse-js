@@ -219,10 +219,12 @@ describe("query() with default_format", () => {
 
       // The server does not hide a quoted identifier, so this message keeps
       // its `"`, `\` and `/` on every version. In JSON, the server escapes
-      // each of them. Since 27.1, this is the only test here that checks that
-      // the client decodes an error that the server sends as JSON. The space
-      // before the backtick is needed: the server hides a quoted part of the
-      // query that directly follows a word.
+      // each of them (`/` with the default
+      // output_format_json_escape_forward_slashes = 1). Since 27.1, this is
+      // the only test here that checks that the client decodes an error that
+      // the server sends as JSON. The space before the backtick is needed:
+      // the server hides a quoted part of the query that directly follows a
+      // word.
       it.each(Object.keys(formats) as DataFormat[])(
         "is parsed for %s, with a quoted identifier",
         async (format) => {
