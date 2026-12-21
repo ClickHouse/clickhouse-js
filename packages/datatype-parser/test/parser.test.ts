@@ -64,6 +64,49 @@ describe("parseDataType", () => {
     });
   });
 
+  it("decodes consecutive hex escapes as UTF-8 bytes in enum labels", () => {
+    expect(
+      json(String.raw`Enum8('caf\xC3\xA9' = 1, '\x61' = 2, 'x61' = 3)`),
+    ).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "café", value: 1 },
+        { name: "a", value: 2 },
+        { name: "x61", value: 3 },
+      ],
+    });
+  });
+
+  it("decodes hex escapes in quoted tuple field names", () => {
+    expect(json("Tuple(`caf\\xC3\\xA9` Int8)")).toEqual({
+      type: "TupleDataType",
+      name: "Tuple",
+      arguments: [{ type: "DataType", name: "Int8" }],
+      element_names: ["café"],
+    });
+  });
+
+  it("preserves literal backslashes and a UTF-8 byte order mark in hex escapes", () => {
+    expect(
+      json(String.raw`Enum8('\\x61' = 1, '\xEF\xBB\xBFa' = 2, '\x22' = 3)`),
+    ).toEqual({
+      type: "EnumDataType",
+      name: "Enum8",
+      values: [
+        { name: "\\x61", value: 1 },
+        { name: "\uFEFFa", value: 2 },
+        { name: '"', value: 3 },
+      ],
+    });
+  });
+
+  it("does not collapse invalid UTF-8 hex escapes to a replacement character", () => {
+    const result = parseDataType(String.raw`Enum8('\xFF' = 1)`);
+    expect(result.ok()).toBe(false);
+    expect(result.error?.message).toContain("invalid UTF-8");
+  });
+
   it("auto-assigned enum falls back to a generic DataType (not EnumDataType)", () => {
     const v = json("Enum8('a', 'b')") as { type: string };
     expect(v.type).toBe("DataType");
