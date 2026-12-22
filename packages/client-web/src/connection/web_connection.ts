@@ -356,11 +356,12 @@ export class WebConnection implements Connection<ReadableStream> {
     } else {
       authHeader = this.defaultAuthHeader;
     }
+    const customHeaders = {
+      ...this.params.http_headers,
+      ...params?.http_headers,
+    };
     return {
-      // Custom HTTP headers from the client configuration
-      ...(this.params.http_headers ?? {}),
-      // Custom HTTP headers for this particular request; it will override the client configuration with the same keys
-      ...(params?.http_headers ?? {}),
+      ...withoutHeader(customHeaders, "Authorization"),
       Authorization: authHeader,
     };
   }

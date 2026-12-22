@@ -15,14 +15,19 @@ export function withCompressionHeaders({
   request_compression_codec: CompressionMethod | undefined;
   response_compression_codec: CompressionMethod | undefined;
 }): Record<string, string> {
-  return {
-    ...headers,
+  const compressionHeaders = {
     ...(response_compression_codec
       ? { "Accept-Encoding": response_compression_codec }
       : {}),
     ...(request_compression_codec
       ? { "Content-Encoding": request_compression_codec }
       : {}),
+  };
+  return {
+    ...(request_compression_codec || response_compression_codec
+      ? withoutHeader(headers, ...Object.keys(compressionHeaders))
+      : headers),
+    ...compressionHeaders,
   };
 }
 
@@ -64,13 +69,16 @@ export const EXCEPTION_TAG_HEADER_NAME = "x-clickhouse-exception-tag";
 /** The format of the response. In a request, this header replaces the `default_format` setting. */
 export const FORMAT_HEADER_NAME = "x-clickhouse-format";
 
-/** Returns a copy of `headers` without the header `name`. The name match ignores the case. */
+/** Returns a copy of `headers` without the specified names, ignoring case. */
 export function withoutHeader<H extends HttpHeaders>(
   headers: H,
-  name: string,
+  ...names: string[]
 ): H {
-  const lowerName = name.toLowerCase();
+  const lowerNames = names.map((name) => name.toLowerCase());
+  // SAFETY: Filtering entries does not change the type of any remaining value.
   return Object.fromEntries(
-    Object.entries(headers).filter(([key]) => key.toLowerCase() !== lowerName),
+    Object.entries(headers).filter(
+      ([key]) => !lowerNames.includes(key.toLowerCase()),
+    ),
   ) as H;
 }

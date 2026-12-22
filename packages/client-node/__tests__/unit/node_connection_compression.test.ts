@@ -371,6 +371,7 @@ describe("Node.js Connection compression", () => {
       void adapter.insert({
         query: "INSERT INTO insert_compression_table",
         values,
+        http_headers: { "content-encoding": "identity" },
       });
 
       // trigger stream pipeline
@@ -385,6 +386,7 @@ describe("Node.js Connection compression", () => {
       expect(
         (calledWith.headers as Record<string, string>)["Content-Encoding"],
       ).toBe("gzip");
+      expect(calledWith.headers).not.toHaveProperty("content-encoding");
     });
 
     it.skipIf(!zstdSupported)(

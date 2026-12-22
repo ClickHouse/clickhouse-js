@@ -3,9 +3,12 @@
 ## Bug fixes
 
 - A query parameter name with a `$`, for example `{x$y:Int32}`, now works when the client sends the query parameters in a multipart request body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters). Before, the client failed with `Invalid multipart part name` before it sent the request. ClickHouse accepts `$` in parameter names, and the same query already worked with the parameters in the URL. ([#1413], [#1415])
+- A custom `authorization` header no longer causes the browser to send two values in `Authorization`. The client also ignores the case of custom `Accept-Encoding` headers when it sets response compression. ([#1416], [#1418])
 
 [#1413]: https://github.com/ClickHouse/clickhouse-js/issues/1413
 [#1415]: https://github.com/ClickHouse/clickhouse-js/pull/1415
+[#1416]: https://github.com/ClickHouse/clickhouse-js/issues/1416
+[#1418]: https://github.com/ClickHouse/clickhouse-js/pull/1418
 
 # 1.26.0
 
