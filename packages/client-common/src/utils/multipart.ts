@@ -1,6 +1,7 @@
 import { formatQueryParams } from "../data_formatter";
 
-const SAFE_PART_NAME = /^[A-Za-z0-9_.-]+$/;
+// `$` is allowed because ClickHouse accepts it in query parameter names.
+const SAFE_PART_NAME = /^[A-Za-z0-9_.$-]+$/;
 
 /**
  * Query parameters are URL-encoded into the request URL as `param_*` entries.
