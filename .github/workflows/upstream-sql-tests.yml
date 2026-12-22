@@ -116,6 +116,11 @@ jobs:
       # tests/clickhouse-test replaces the host name of its own machine with
       # `localhost` in the output of each test, and some `.reference` files
       # have `localhost` for hostName().
+      #
+      # On a new server, the system log tables (system.query_log and others)
+      # exist only after the first flush of the logs. One SYSTEM FLUSH LOGS
+      # creates them before the first test, as on a server that has run
+      # queries (04409_system_documentation_source_and_entities reads them).
       - name: Start ClickHouse ${{ steps.version.outputs.version }}
         env:
           CLICKHOUSE_VERSION: ${{ steps.version.outputs.version }}
@@ -125,7 +130,10 @@ jobs:
             -e CLICKHOUSE_SKIP_USER_SETUP=1 --ulimit nofile=262144:262144 \
             "clickhouse/clickhouse-server:${CLICKHOUSE_VERSION}"
           for _ in $(seq 1 60); do
-            if curl -fsS "localhost:8123/ping" > /dev/null 2>&1; then exit 0; fi
+            if curl -fsS "localhost:8123/ping" > /dev/null 2>&1; then
+              curl -fsS "localhost:8123/" --data-binary 'SYSTEM FLUSH LOGS'
+              exit 0
+            fi
             sleep 2
           done
           docker logs clickhouse-upstream-tests

@@ -91,7 +91,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -108,6 +109,10 @@ jobs:
         working-directory: examples/node
         run: |
           npm install
+
+      - name: Check that Node.js supports X25519MLKEM768
+        run: |
+          node -e "try { require('node:tls').createSecureContext({ ecdhCurve: 'X25519MLKEM768' }) } catch (e) { throw new Error('OpenSSL ' + process.versions.openssl + ' does not support X25519MLKEM768: ' + e.message) }"
 
       - name: Run unit tests
         run: |
@@ -133,7 +138,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
         clickhouse: [head, latest]
         log_level: [undefined, TRACE]
         include:
@@ -202,7 +208,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [22, 24, 26]
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
         clickhouse: [head, latest]
 
     steps:
