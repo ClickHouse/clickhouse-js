@@ -69,6 +69,59 @@ describe("[Node.js] Multipart query params", () => {
       );
     });
 
+    it.each([
+      {
+        headers: "client and request headers in a different case",
+        client: { "Content-Type": "text/plain", FromInstance: "foo" },
+        request: { "content-type": "text/plain; charset=utf-8" },
+      },
+      {
+        headers: "request headers in two cases",
+        client: { FromInstance: "foo" },
+        request: { "Content-Type": "text/plain", "content-type": "text/csv" },
+      },
+      {
+        headers: "a request header in upper case",
+        client: { FromInstance: "foo" },
+        request: { "CONTENT-TYPE": "text/plain" },
+      },
+    ])(
+      "should send only the multipart Content-Type with $headers",
+      async ({ client, request: requestHeaders }) => {
+        const adapter = buildHttpConnection({
+          use_multipart_params: true,
+          http_headers: client,
+        });
+
+        const request = stubClientRequest();
+        const httpRequestStub = vi
+          .spyOn(Http, "request")
+          .mockReturnValue(request);
+
+        const selectPromise = adapter.query({
+          query: "SELECT {v:Int32}",
+          query_params: { v: 42 },
+          http_headers: requestHeaders,
+        });
+        await emitResponseBody(request, "ok");
+        await selectPromise;
+
+        const [_url, options] = httpRequestStub.mock.calls[0];
+        const contentTypes = Object.entries(options.headers).filter(
+          ([name]) => name.toLowerCase() === "content-type",
+        );
+        expect(contentTypes).toEqual([
+          [
+            "Content-Type",
+            expect.stringMatching(
+              /^multipart\/form-data; boundary=----clickhouse-js-/,
+            ),
+          ],
+        ]);
+        expect(options.headers["FromInstance"]).toBe("foo");
+      },
+    );
+
     it("should keep non-param search params (database, query_id, session_id, settings) in URL", async () => {
       const adapter = buildHttpConnection({
         database: "my_db",
@@ -200,6 +253,30 @@ describe("[Node.js] Multipart query params", () => {
       expect(url.search).toContain("param_v=42");
       // Should NOT set multipart content type
       expect(options.headers["Content-Type"]).toBeUndefined();
+    });
+
+    it("should keep the custom Content-Type headers", async () => {
+      const adapter = buildHttpConnection({
+        use_multipart_params: false,
+        http_headers: { "Content-Type": "text/plain" },
+      });
+
+      const request = stubClientRequest();
+      const httpRequestStub = vi
+        .spyOn(Http, "request")
+        .mockReturnValue(request);
+
+      const selectPromise = adapter.query({
+        query: "SELECT {v:Int32}",
+        query_params: { v: 42 },
+        http_headers: { "content-type": "text/plain; charset=utf-8" },
+      });
+      await emitResponseBody(request, "ok");
+      await selectPromise;
+
+      const [_url, options] = httpRequestStub.mock.calls[0];
+      expect(options.headers["Content-Type"]).toBe("text/plain");
+      expect(options.headers["content-type"]).toBe("text/plain; charset=utf-8");
     });
   });
 
