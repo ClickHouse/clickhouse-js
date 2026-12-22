@@ -96,6 +96,24 @@ describe("buildMultipartBody", () => {
       `Content-Disposition: form-data; name="param_my-key.name"\r\n`,
     );
   });
+
+  // ClickHouse accepts `$` in query parameter names
+  it.each(["param_x$y", "param_$x", "param_x$", "param_x$$y"])(
+    "should accept part names with dollar signs: %s",
+    (name) => {
+      const result = buildMultipartBody({ [name]: "ok" }, boundary);
+
+      expect(result).toContain(
+        `Content-Disposition: form-data; name="${name}"\r\n`,
+      );
+    },
+  );
+
+  it("should reject part names with backslashes", () => {
+    expect(() =>
+      buildMultipartBody({ "param_x\\y": "value" }, boundary),
+    ).toThrow(/Invalid multipart part name/);
+  });
 });
 
 describe("serializeQueryParamsForUrl", () => {

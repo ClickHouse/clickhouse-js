@@ -79,7 +79,7 @@ These are **not** environment causes. Find the bug:
 ## Conditions for the allowlist
 
 - Add a test only when it passes.
-- Run new tests three times, also with a higher `-j` than CI (CI uses `-j 4`), on a **fresh** server (`docker rm -fv clickhouse-upstream-tests`, then the `docker run` of the README). A test that passes only after other tests ran must not go in.
+- Run new tests three times, also with a higher `-j` than CI (CI uses `-j 4`), on a **fresh** server (`docker rm -fv clickhouse-upstream-tests`, then step 2 of the README "Run the tests locally": the `docker run` and the `SYSTEM FLUSH LOGS`). A test that passes only after other tests ran must not go in.
 - Do not run two sweeps at the same time on one server. The memory pressure causes `MEMORY_LIMIT_EXCEEDED` failures that are not real.
 - CI does not run failed tests again (`--dont_retry_failures`). A test must pass without retries before you add it.
 - When a test in an allowlist starts to fail sometimes, find the cause first (rule 1). Remove it only when the cause is in the environment or in the test itself, and write the reason.

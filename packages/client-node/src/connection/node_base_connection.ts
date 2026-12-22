@@ -237,7 +237,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
     // The `default_format` setting gives the format of a query(). The server
     // uses a custom `X-ClickHouse-Format` header instead of that setting.
     // For this reason, the client does not send the header.
-    const headers = withoutHeader(
+    let headers = withoutHeader(
       this.buildRequestHeaders(params),
       FORMAT_HEADER_NAME,
     );
@@ -248,7 +248,10 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         parts[`param_${key}`] = formatQueryParams({ value });
       }
       body = buildMultipartBody(parts, boundary);
-      headers["Content-Type"] = `multipart/form-data; boundary=${boundary}`;
+      headers = withMultipartContentType(
+        headers,
+        `multipart/form-data; boundary=${boundary}`,
+      );
     }
 
     try {
@@ -664,3 +667,16 @@ type RunExecParams = ConnBaseQueryParams & {
 };
 
 const PingQuery = `SELECT 'ping'`;
+
+// Node.js applies the request headers in order, and a later header replaces an
+// earlier one whose name differs only in case. For this reason, a custom
+// `content-type` header is removed before the multipart one is set.
+function withMultipartContentType(
+  headers: Http.OutgoingHttpHeaders,
+  content_type: string,
+): Http.OutgoingHttpHeaders {
+  return {
+    ...withoutHeader(headers, "Content-Type"),
+    "Content-Type": content_type,
+  };
+}
