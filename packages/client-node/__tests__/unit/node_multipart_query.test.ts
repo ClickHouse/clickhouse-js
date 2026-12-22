@@ -69,7 +69,11 @@ describe("[Node.js] Multipart query params", () => {
       );
     });
 
-    it.each([
+    it.each<{
+      headers: string;
+      client: Record<string, string>;
+      request: Record<string, string>;
+    }>([
       {
         headers: "client and request headers in a different case",
         client: { "Content-Type": "text/plain", FromInstance: "foo" },
@@ -107,7 +111,7 @@ describe("[Node.js] Multipart query params", () => {
         await selectPromise;
 
         const [_url, options] = httpRequestStub.mock.calls[0];
-        const contentTypes = Object.entries(options.headers).filter(
+        const contentTypes = Object.entries(options.headers ?? {}).filter(
           ([name]) => name.toLowerCase() === "content-type",
         );
         expect(contentTypes).toEqual([
@@ -118,7 +122,7 @@ describe("[Node.js] Multipart query params", () => {
             ),
           ],
         ]);
-        expect(options.headers["FromInstance"]).toBe("foo");
+        expect(options.headers).toMatchObject({ FromInstance: "foo" });
       },
     );
 
@@ -275,8 +279,10 @@ describe("[Node.js] Multipart query params", () => {
       await selectPromise;
 
       const [_url, options] = httpRequestStub.mock.calls[0];
-      expect(options.headers["Content-Type"]).toBe("text/plain");
-      expect(options.headers["content-type"]).toBe("text/plain; charset=utf-8");
+      expect(options.headers).toMatchObject({
+        "Content-Type": "text/plain",
+        "content-type": "text/plain; charset=utf-8",
+      });
     });
   });
 

@@ -1,5 +1,8 @@
 import { describe, it, expect, afterEach } from "vitest";
-import type { ClickHouseClient } from "@clickhouse/client";
+import type {
+  ClickHouseClient,
+  ClickHouseClientConfigOptions,
+} from "@clickhouse/client";
 import { createNodeTestClient } from "../utils/node_client";
 
 describe("[Node.js] multipart query params", () => {
@@ -8,14 +11,26 @@ describe("[Node.js] multipart query params", () => {
     await client.close();
   });
 
-  it.each([
-    { option: "use_multipart_params", ids: [1, 2, 3] },
-    { option: "use_multipart_params_auto", ids: [...Array(3000).keys()] },
+  it.each<{
+    option: string;
+    config: ClickHouseClientConfigOptions;
+    ids: number[];
+  }>([
+    {
+      option: "use_multipart_params",
+      config: { use_multipart_params: true },
+      ids: [1, 2, 3],
+    },
+    {
+      option: "use_multipart_params_auto",
+      config: { use_multipart_params_auto: true },
+      ids: [...Array(3000).keys()],
+    },
   ])(
     "sends the multipart body with $option when the custom headers set Content-Type in different cases",
-    async ({ option, ids }) => {
+    async ({ config, ids }) => {
       client = createNodeTestClient({
-        [option]: true,
+        ...config,
         http_headers: { "Content-Type": "text/plain" },
       });
       const rs = await client.query({
