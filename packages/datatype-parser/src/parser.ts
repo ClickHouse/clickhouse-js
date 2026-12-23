@@ -62,15 +62,28 @@ function isEnumTypeUpper(u: string): boolean {
   return u === "ENUM" || u === "ENUM8" || u === "ENUM16";
 }
 
+/// Parse an integer literal in any form the ClickHouse lexer accepts:
+/// decimal, hexadecimal (`0x5`), binary (`0b101`), and with `_` separators.
+function parseIntegerLiteral(text: string): bigint | null {
+  const cleaned = text.replaceAll("_", "");
+  if (/^0[xX][0-9a-fA-F]+$/.test(cleaned)) return BigInt(cleaned);
+  if (/^0[bB][01]+$/.test(cleaned)) return BigInt(cleaned);
+  if (/^[0-9]+$/.test(cleaned)) return BigInt(cleaned);
+  return null;
+}
+
 /// Does `text` parse in FULL as a numeric literal — the TS equivalent of the
 /// C++ `strtod` (float) / `strtoull` (integer) + end-pointer check? The lexer
 /// is deliberately lenient and can hand back a half-formed lexeme such as `1e`
-/// (an exponent with no digits); those must be rejected. Integer lexemes the
-/// lexer emits are pure digit runs (so always valid); floats may carry a
+/// (an exponent with no digits); those must be rejected. Integer lexemes must
+/// be decimal, hexadecimal, binary, or use `_` separators; floats may carry a
 /// malformed exponent, so the optional exponent here requires >= 1 digit.
 function isFullyParsedNumber(text: string, isFloat: boolean): boolean {
-  if (isFloat) return /^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(text);
-  return /^\d+$/.test(text);
+  if (isFloat)
+    return /^(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?$/.test(
+      text,
+    );
+  return parseIntegerLiteral(text) !== null;
 }
 
 class Parser {
@@ -305,10 +318,13 @@ class Parser {
       if (this.type() === TokenType.Minus) {
         negative = true;
         this.advance();
+      } else if (this.type() === TokenType.Plus) {
+        this.advance();
       }
 
       if (this.type() !== TokenType.Number || this.cur().is_float) return false;
-      const v = BigInt(this.cur().text);
+      const v = parseIntegerLiteral(this.cur().text);
+      if (v === null) return false;
       this.advance();
 
       values.push({ name, value: negative ? -v : v });
@@ -475,6 +491,8 @@ class Parser {
     if (this.type() === TokenType.Minus) {
       negative = true;
       this.advance();
+    } else if (this.type() === TokenType.Plus) {
+      this.advance();
     }
     if (this.type() !== TokenType.Number) return null;
 
@@ -501,14 +519,29 @@ class Parser {
       : negative
         ? "Int64"
         : "UInt64";
-    node.value = (negative ? "-" : "") + text;
+    if (this.cur().is_float) {
+      /// The lexer keeps `_` digit separators in the raw lexeme, but a
+      /// Float64 `value` is written to JSON verbatim. Drop the separators so
+      /// that `Decimal(1_0.0, 2)` emits valid JSON.
+      node.value = (negative ? "-" : "") + text.replaceAll("_", "");
+    } else {
+      const value = parseIntegerLiteral(text);
+
+      if (value === null) return null;
+
+      node.value = (negative ? "-" : "") + value.toString();
+    }
     this.advance();
     return node;
   }
 
   /// A scalar literal: number (optionally signed) or string.
   private parseScalarLiteral(): Node | null {
-    if (this.type() === TokenType.Number || this.type() === TokenType.Minus)
+    if (
+      this.type() === TokenType.Number ||
+      this.type() === TokenType.Minus ||
+      this.type() === TokenType.Plus
+    )
       return this.parseNumberLiteral();
     if (this.type() === TokenType.String) {
       const node = makeNode(NodeKind.Literal);
