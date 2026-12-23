@@ -213,19 +213,11 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # Test the skill with the @clickhouse/datatype-parser of this checkout,
-      # as tests-skill-rowbinary.yml does.
-      - name: Pack local @clickhouse/datatype-parser
-        working-directory: ${{ github.workspace }}
-        run: |
-          npm ci
-          npm pack --workspace @clickhouse/datatype-parser --pack-destination "${{ runner.temp }}"
-
+      # This job checks the RowBinary encodings of the `head` server, so it uses
+      # the @clickhouse/datatype-parser from the lockfile of the skill. On PRs,
+      # tests-skill-rowbinary.yml tests the skill with the parser of this checkout.
       - name: Install dependencies
         run: npm ci
-
-      - name: Use the local datatype-parser build
-        run: npm install "${{ runner.temp }}"/clickhouse-datatype-parser-*.tgz --no-save
 
       - name: Run unit tests
         run: npm test
