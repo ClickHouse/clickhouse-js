@@ -190,6 +190,18 @@ describe("splitStatements", () => {
     ]);
   });
 
+  it("keeps a dollar field after a tuple index that follows a name ending in a dollar or a Unicode quote", () => {
+    for (const prefix of ["t.a$.1", "t.“a”.1"]) {
+      const sql =
+        `INSERT INTO r SELECT ${prefix}.cost$usd$ FROM input('s String') FORMAT TSV\n` +
+        "$usd$\n\nSELECT 19;";
+      expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+        `INSERT INTO r SELECT ${prefix}.cost$usd$ FROM input('s String') FORMAT TSV\n$usd$`,
+        "SELECT 19;",
+      ]);
+    }
+  });
+
   it("keeps a dollar-prefixed identifier whole when it does not open a heredoc", () => {
     const sql =
       "CREATE TEMPORARY TABLE r (s String);\n" +

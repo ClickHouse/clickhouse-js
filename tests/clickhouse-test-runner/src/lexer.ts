@@ -95,7 +95,7 @@ export function numberEnd(text: string, i: number): number {
 
 /**
  * Whether the digits at `i` are a tuple index (`t.1.field`): a dot after a
- * name, a closing bracket or a quoted name. The server lexer reads only the
+ * name (which can end in `$`), a closing bracket or a quoted name. The server lexer reads only the
  * digits then, so the `.field` that follows is a separate name.
  */
 function isTupleIndex(text: string, i: number): boolean {
@@ -105,8 +105,11 @@ function isTupleIndex(text: string, i: number): boolean {
     isWordChar(before) ||
     before === ")" ||
     before === "]" ||
+    before === "$" ||
     before === "`" ||
-    before === '"'
+    before === '"' ||
+    before === "”" ||
+    before === "’"
   );
 }
 
