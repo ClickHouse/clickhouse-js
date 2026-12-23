@@ -79,7 +79,7 @@ If using TypeScript, version [4.5](https://www.typescriptlang.org/docs/handbook/
 
 ## Compatibility with ClickHouse
 
-Each client release supports the ClickHouse versions that get security updates on its release date. The [ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support) gives these versions. The CI of this repository tests them, and also the `head` and `latest` builds of ClickHouse.
+Each client release supports the ClickHouse versions that get security updates on its release date. The [ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support) gives these versions. The CI of this repository tests the versions that get security updates now, and tests the `head` build of ClickHouse every night. A row of the table keeps the versions of its release date, also when the CI no longer tests one of them.
 
 | Client version  | ClickHouse                     |
 | --------------- | ------------------------------ |
