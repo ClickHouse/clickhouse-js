@@ -83,7 +83,31 @@ export function identifierEnd(text: string, i: number): number {
  * bare word, as in the ClickHouse lexer.
  */
 export function numberEnd(text: string, i: number): number {
+  if (isTupleIndex(text, i)) {
+    let j = i;
+    while (j < text.length && text.charAt(j) >= "0" && text.charAt(j) <= "9") {
+      j++;
+    }
+    return j;
+  }
   return wordEnd(text, numericPartEnd(text, i));
+}
+
+/**
+ * Whether the digits at `i` are a tuple index (`t.1.field`): a dot after a
+ * name, a closing bracket or a quoted name. The server lexer reads only the
+ * digits then, so the `.field` that follows is a separate name.
+ */
+function isTupleIndex(text: string, i: number): boolean {
+  if (i < 2 || text.charAt(i - 1) !== ".") return false;
+  const before = text.charAt(i - 2);
+  return (
+    isWordChar(before) ||
+    before === ")" ||
+    before === "]" ||
+    before === "`" ||
+    before === '"'
+  );
 }
 
 function numericPartEnd(text: string, i: number): number {
@@ -116,9 +140,9 @@ function numericPartEnd(text: string, i: number): number {
       return j;
     }
     if (next === "b") {
+      // The server lexer reads the digits of a binary number as decimal
+      // digits, then a fraction and a decimal exponent (`0b1.e2`).
       j += 2;
-      digits((c) => c === "0" || c === "1");
-      return j;
     }
   }
   digits(isDigit);
@@ -223,6 +247,23 @@ export function heredocEnd(text: string, i: number): number {
   return end + delim.length;
 }
 
+/**
+ * The end offset of what the `$` at `i` starts: a heredoc, or else a bare
+ * identifier that starts with `$` (`$1cost$usd$`), which is read whole.
+ */
+export function dollarEnd(text: string, i: number): number {
+  const end = heredocEnd(text, i);
+  if (end > 0) return end;
+  let j = i + 1;
+  while (
+    j < text.length &&
+    (text.charAt(j) === "$" || isWordChar(text.charAt(j)))
+  ) {
+    j++;
+  }
+  return j;
+}
+
 export function skipWhitespace(text: string, i: number): number {
   while (i < text.length && isSpace(text.charAt(i))) i++;
   return i;
@@ -262,8 +303,7 @@ export function stripComments(text: string): string {
     if (c === "'" || c === '"' || c === "`") {
       i = skipQuoted(text, i);
     } else if (c === "$") {
-      const end = heredocEnd(text, i);
-      i = end > 0 ? end : i + 1;
+      i = dollarEnd(text, i);
     } else if (startsLineComment(text, i) || text.startsWith("/*", i)) {
       parts.push(text.slice(start, i), " ");
       i = text.startsWith("/*", i)

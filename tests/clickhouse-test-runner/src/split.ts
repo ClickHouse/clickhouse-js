@@ -4,7 +4,7 @@
 
 import {
   hasSignificantToken,
-  heredocEnd,
+  dollarEnd,
   identifierEnd,
   isIdentifierStart,
   isWordChar,
@@ -124,8 +124,7 @@ function topLevelWords(sql: string): string[] {
     } else if (sql.startsWith("/*", i)) {
       i = skipBlockComment(sql, i);
     } else if (c === "$") {
-      const end = heredocEnd(sql, i);
-      i = end > 0 ? end : i + 1;
+      i = dollarEnd(sql, i);
     } else if (c === "(" || c === "[") {
       depth++;
       i++;
@@ -214,8 +213,7 @@ function scanStatementEnd(text: string, start: number): number {
     } else if (c === "/" && text.startsWith("/*", i)) {
       i = skipBlockComment(text, i);
     } else if (c === "$") {
-      const end = heredocEnd(text, i);
-      i = end > 0 ? end : i + 1;
+      i = dollarEnd(text, i);
     } else if (c === "(" || c === "[") {
       parens++;
       i++;

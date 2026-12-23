@@ -177,6 +177,51 @@ describe("splitStatements", () => {
     }
   });
 
+  it("keeps a dollar field after a tuple index out of the heredoc scan", () => {
+    const sql =
+      "CREATE TEMPORARY TABLE r (s String);\n" +
+      "INSERT INTO r SELECT tuple(CAST(tuple(s) AS Tuple(`cost$usd$` String))).1.cost$usd$ FROM input('s String') FORMAT TSV\n" +
+      "$usd$\n\nSELECT 19;\nSELECT arraySort(groupArray(s)) FROM r;";
+    expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+      "CREATE TEMPORARY TABLE r (s String);",
+      "INSERT INTO r SELECT tuple(CAST(tuple(s) AS Tuple(`cost$usd$` String))).1.cost$usd$ FROM input('s String') FORMAT TSV\n$usd$",
+      "SELECT 19;",
+      "SELECT arraySort(groupArray(s)) FROM r;",
+    ]);
+  });
+
+  it("keeps a dollar-prefixed identifier whole when it does not open a heredoc", () => {
+    const sql =
+      "CREATE TEMPORARY TABLE r (s String);\n" +
+      "INSERT INTO r SELECT s FROM input('s String') AS $1cost$usd$ FORMAT TSV\n" +
+      "$usd$\n\nSELECT 19;\nSELECT arraySort(groupArray(s)) FROM r;";
+    expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+      "CREATE TEMPORARY TABLE r (s String);",
+      "INSERT INTO r SELECT s FROM input('s String') AS $1cost$usd$ FORMAT TSV\n$usd$",
+      "SELECT 19;",
+      "SELECT arraySort(groupArray(s)) FROM r;",
+    ]);
+    expect(
+      splitStatements(
+        "SELECT 9 AS $1cost$usd$, '$usd$' AS s FORMAT JSONEachRow;\nSELECT 1;",
+      ).map((s) => s.sql),
+    ).toEqual([
+      "SELECT 9 AS $1cost$usd$, '$usd$' AS s FORMAT JSONEachRow;",
+      "SELECT 1;",
+    ]);
+  });
+
+  it("reads a binary fraction and exponent as one number before a heredoc", () => {
+    const st = splitStatements(
+      "SELECT 0b1.e2$$a;b$$; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(st.map((s) => s.sql)).toEqual([
+      "SELECT 0b1.e2$$a;b$$;",
+      "SELECT 17;",
+    ]);
+    expect(st[0]?.hint.serverErrors).toEqual([62]);
+  });
+
   it("reads hints after Unicode quotes and dollar identifiers", () => {
     const [st] = splitStatements(
       "SELECT ‘it's; fine’ + 1; -- { serverError ILLEGAL_TYPE_OF_ARGUMENT }\nSELECT 17;",

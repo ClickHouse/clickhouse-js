@@ -11,7 +11,7 @@
 
 import { ERROR_CODES } from "./error-codes.js";
 import {
-  heredocEnd,
+  dollarEnd,
   identifierEnd,
   isIdentifierStart,
   isSpace,
@@ -177,8 +177,7 @@ export function parseTestHint(full: string): TestHint {
       continue;
     } else if (c === "$") {
       leading = false;
-      const e = heredocEnd(full, i);
-      i = e > 0 ? e : i + 1;
+      i = dollarEnd(full, i);
       continue;
     } else {
       leading = false;
