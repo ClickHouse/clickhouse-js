@@ -94,23 +94,16 @@ export function numberEnd(text: string, i: number): number {
 }
 
 /**
- * Whether the digits at `i` are a tuple index (`t.1.field`): a dot after a
- * name (which can end in `$`), a closing bracket or a quoted name. The server lexer reads only the
- * digits then, so the `.field` that follows is a separate name.
+ * Whether the digits at `i` are a tuple index (`t.1.field`): a dot that ends a
+ * value (a name, which can end in `$`, a closing bracket or a closing quote).
+ * The server lexer reads only the digits then, so the `.field` that follows is
+ * a separate name. After whitespace, an opening bracket, a comma or an
+ * operator, the dot starts a number (`.5`) instead.
  */
 function isTupleIndex(text: string, i: number): boolean {
   if (i < 2 || text.charAt(i - 1) !== ".") return false;
   const before = text.charAt(i - 2);
-  return (
-    isWordChar(before) ||
-    before === ")" ||
-    before === "]" ||
-    before === "$" ||
-    before === "`" ||
-    before === '"' ||
-    before === "”" ||
-    before === "’"
-  );
+  return !isSpace(before) && !"([{,;+-*/%=<>!|&^~:?".includes(before);
 }
 
 function numericPartEnd(text: string, i: number): number {
