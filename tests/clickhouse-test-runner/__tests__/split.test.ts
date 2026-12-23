@@ -152,6 +152,31 @@ describe("splitStatements", () => {
     }
   });
 
+  it("keeps a digit-leading bare word whole when looking for FORMAT", () => {
+    const sql =
+      "CREATE TEMPORARY TABLE review_rows (s String);\n" +
+      "INSERT INTO review_rows SELECT s FROM input('s String') AS 1select FORMAT TSV\n" +
+      "one\n\nSELECT 19;\nSELECT arraySort(groupArray(s)) FROM review_rows;";
+    expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+      "CREATE TEMPORARY TABLE review_rows (s String);",
+      "INSERT INTO review_rows SELECT s FROM input('s String') AS 1select FORMAT TSV\none",
+      "SELECT 19;",
+      "SELECT arraySort(groupArray(s)) FROM review_rows;",
+    ]);
+  });
+
+  it("treats an incomplete exponent as part of the number before a heredoc", () => {
+    for (const number of ["1e", "1e+", "1.e-", "1E", "0x1p"]) {
+      const sql = `SELECT ${number}$$a;b$$; -- { serverError 62 }\nSELECT 17;`;
+      const st = splitStatements(sql);
+      expect(st.map((s) => s.sql)).toEqual([
+        `SELECT ${number}$$a;b$$;`,
+        "SELECT 17;",
+      ]);
+      expect(st[0]?.hint.serverErrors).toEqual([62]);
+    }
+  });
+
   it("reads hints after Unicode quotes and dollar identifiers", () => {
     const [st] = splitStatements(
       "SELECT ‘it's; fine’ + 1; -- { serverError ILLEGAL_TYPE_OF_ARGUMENT }\nSELECT 17;",

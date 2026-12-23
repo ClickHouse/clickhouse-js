@@ -78,9 +78,15 @@ export function identifierEnd(text: string, i: number): number {
  * The end offset of the numeric token that starts at `i`, including decimal,
  * hex and binary numbers, `_` separators, decimal exponents (`1.e3`) and
  * hex exponents (`0x1p3`). ClickHouse has no octal prefix. A following `$`
- * starts a heredoc.
+ * starts a heredoc. Word characters that follow the number (`1select`, or the
+ * `e` of an incomplete exponent such as `1e` or `1.e-`) belong to the same
+ * bare word, as in the ClickHouse lexer.
  */
 export function numberEnd(text: string, i: number): number {
+  return wordEnd(text, numericPartEnd(text, i));
+}
+
+function numericPartEnd(text: string, i: number): number {
   const isDigit = (c: string): boolean => c >= "0" && c <= "9";
   const isHexDigit = (c: string): boolean => /[0-9a-fA-F]/.test(c);
   const n = text.length;
