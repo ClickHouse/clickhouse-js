@@ -42,9 +42,9 @@ import {
   readMap,
   readNullable,
   readTuple,
-  readTupleNamed,
   readVariant,
 } from "./composite.js";
+import { readTupleNamedInOrder } from "./tupleOrder.js";
 import { readJSON } from "./json.js";
 
 /**
@@ -200,11 +200,13 @@ export function readDynamicType(state: Cursor): Reader<unknown> {
     case 0x20: {
       const n = readUVarint(state);
       const fields: Record<string, Reader<unknown>> = {};
+      const names: string[] = [];
       for (let i = 0; i < n; i++) {
         const name = readString(state);
+        names.push(name);
         fields[name] = readDynamicType(state);
       }
-      return readTupleNamed(fields);
+      return readTupleNamedInOrder(fields, names);
     }
     // Set (0x21): a type used inside IN-expressions, not a stored column value.
     case 0x21:
@@ -293,15 +295,17 @@ export function readDynamicType(state: Cursor): Reader<unknown> {
       );
     // Nested(...) (0x2f): on the wire it IS Array(Tuple(...)). The header is
     // identical to a named Tuple's (count, then (name String, type) pairs), and
-    // the value is an Array of those tuples, so compose readArray + readTupleNamed.
+    // the value is an Array of those tuples in the declared field order.
     case 0x2f: {
       const n = readUVarint(state);
       const fields: Record<string, Reader<unknown>> = {};
+      const names: string[] = [];
       for (let i = 0; i < n; i++) {
         const name = readString(state);
+        names.push(name);
         fields[name] = readDynamicType(state);
       }
-      return readArray(readTupleNamed(fields));
+      return readArray(readTupleNamedInOrder(fields, names));
     }
     // JSON (0x30): the type-encoding header is a version byte, max_dynamic_paths
     // (varuint), max_dynamic_types (uint8), then the typed-path / skip-path /
