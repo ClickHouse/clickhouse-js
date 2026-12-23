@@ -370,6 +370,9 @@ hints are ported from the harness of clickhouse-connect.
   for the whole invocation. The client sends its `database` with each request,
   and that database replaces the current database of the session, so after a
   `USE` the shim makes a client with the new database (on the same session).
+  The client waits 300 s for a response, as `clickhouse-client` does (the
+  default of `receive_timeout`). The default of the client, 30 s, is too short
+  for some statements, for example `SYSTEM FLUSH LOGS`.
 - **Settings and parameters.** The server settings of the command line go
   with each request, as `clickhouse-client` sends them; a `SET` of the same
   setting in the test removes it, because the session then has the value.
