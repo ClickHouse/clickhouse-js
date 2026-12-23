@@ -9,22 +9,25 @@ name: "head"
 # tests-web.yml, tests-skill-rowbinary.yml) use pinned ClickHouse versions.
 # These jobs run:
 #   - every night, and manually;
-#   - on a PR only when a maintainer adds the `tests:run-head` label. The label
-#     is removed after the run, so adding it again runs the tests again.
+#   - on a PR that has the `tests:run-head` label (as in clickhouse-go): when a
+#     maintainer adds the label, and again on each push while the PR has it.
+#     Remove the label to stop these runs. The jobs need no secrets, so this
+#     also works for PRs from forks.
 
 permissions: {}
 on:
   workflow_dispatch:
   pull_request:
-    types: [labeled]
+    types: [opened, labeled, synchronize, reopened]
   schedule:
     - cron: "0 9 * * *"
 
-# Runs on a PR that got some other label get a group of their own, so they
-# never cancel a head run. The condition must match the `if` of the test jobs.
+# Runs whose jobs are skipped (a PR without the label, or a PR that got some
+# other label) get a group of their own, so they never cancel a head run. The
+# condition must match the `if` of the test jobs.
 concurrency:
   group: >-
-    ${{ (github.event_name != 'pull_request' || github.event.label.name == 'tests:run-head')
+    ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')))
     && format('{0}-{1}', github.workflow, github.ref) || format('{0}-skipped-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: true
 
@@ -39,9 +42,10 @@ env:
 
 jobs:
   node-integration-tests-local-single-node:
-    # On PRs, run only when the `tests:run-head` label was just added.
+    # On PRs, run only when the PR has the `tests:run-head` label. Adding some
+    # other label does not run the jobs again.
     # Keep in sync with the workflow-level `concurrency` group.
-    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'tests:run-head' }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     strategy:
@@ -68,7 +72,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install
+          npm ci
 
       - name: Add ClickHouse TLS instance to /etc/hosts
         run: |
@@ -82,7 +86,7 @@ jobs:
 
   node-integration-tests-local-cluster:
     # Keep in sync with the workflow-level `concurrency` group.
-    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'tests:run-head' }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     strategy:
@@ -106,7 +110,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install
+          npm ci
 
       - name: Run integration tests
         run: |
@@ -114,7 +118,7 @@ jobs:
 
   web-all-tests-local-single-node:
     # Keep in sync with the workflow-level `concurrency` group.
-    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'tests:run-head' }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     strategy:
@@ -137,7 +141,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install
+          npm ci
           npx playwright install ${{ matrix.browser }}
 
       - name: Run all web tests
@@ -148,7 +152,7 @@ jobs:
 
   web-integration-tests-local-cluster:
     # Keep in sync with the workflow-level `concurrency` group.
-    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'tests:run-head' }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     strategy:
@@ -171,7 +175,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm install
+          npm ci
           npx playwright install ${{ matrix.browser }}
 
       - name: Run web cluster tests
@@ -182,7 +186,7 @@ jobs:
 
   skill-rowbinary-tests:
     # Keep in sync with the workflow-level `concurrency` group.
-    if: ${{ github.event_name != 'pull_request' || github.event.label.name == 'tests:run-head' }}
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
     timeout-minutes: 5
     runs-on: ubuntu-latest
     defaults:
@@ -225,25 +229,3 @@ jobs:
 
       - name: Run unit tests
         run: npm test
-
-  remove-label:
-    # Lets a maintainer run the head tests again by re-adding the label.
-    # The token of a PR from a fork cannot remove labels.
-    needs:
-      - node-integration-tests-local-single-node
-      - node-integration-tests-local-cluster
-      - web-all-tests-local-single-node
-      - web-integration-tests-local-cluster
-      - skill-rowbinary-tests
-    if: ${{ always() && github.event_name == 'pull_request' && github.event.label.name == 'tests:run-head' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
-    steps:
-      - name: Remove the tests:run-head label
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          gh api "repos/$REPO/issues/$PR/labels/tests%3Arun-head" -X DELETE || true
