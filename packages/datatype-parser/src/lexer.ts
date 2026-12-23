@@ -108,11 +108,17 @@ function decodeQuoted(input: string, pos: number, quote: string): DecodeResult {
         case "b":
           out += "\b";
           break;
+        case "e":
+          out += "\x1b";
+          break;
         case "f":
           out += "\f";
           break;
         case "n":
           out += "\n";
+          break;
+        case "N":
+          /// ClickHouse treats the reserved \N escape as an empty string.
           break;
         case "r":
           out += "\r";
@@ -129,8 +135,17 @@ function decodeQuoted(input: string, pos: number, quote: string): DecodeResult {
         case "v":
           out += "\v";
           break;
-        /// \\, \', \", \`, and any other char: keep the literal char.
+        case "\\":
+        case "'":
+        case '"':
+        case "`":
+        case "/":
+        case "=":
+          out += e;
+          break;
         default:
+          /// Keep unknown escapes intact, except for ASCII control characters.
+          if (e.charCodeAt(0) > 0x1f) out += "\\";
           out += e;
           break;
       }
