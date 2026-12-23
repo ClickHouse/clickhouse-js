@@ -13,10 +13,24 @@ import {
  * `[15000n, 4]`. A shorter fraction is right-padded with zeros to `scale`; a
  * longer one is truncated (not rounded). Plug in only when you start from a
  * string; if you already have the unscaled bigint, build the pair directly.
+ *
+ * Only fixed-point text is accepted: an optional sign and digits with an
+ * optional decimal point (at least one digit in total). Throws a `RangeError`
+ * for any other text (for example, `"1.5e2"`, `"0x1.5"`, or `""`) instead of
+ * returning a different number.
  */
 export function parseDecimal(text: string, scale: number): DecimalValue {
+  // A pure parse-time helper may validate (see the "No defensive validation"
+  // exception 2 in AGENTS.md). Without the check, the fraction slice below
+  // drops an exponent or trailing sign, and `BigInt()` accepts a hex prefix
+  // or a second sign.
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(text)) {
+    throw new RangeError(
+      `RowBinary: invalid decimal string ${JSON.stringify(text)}`,
+    );
+  }
   const neg = text.startsWith("-");
-  const body = neg ? text.slice(1) : text;
+  const body = neg || text.startsWith("+") ? text.slice(1) : text;
   const dot = body.indexOf(".");
   const intPart = dot < 0 ? body : body.slice(0, dot);
   const fracPart = dot < 0 ? "" : body.slice(dot + 1);
