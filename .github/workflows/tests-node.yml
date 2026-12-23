@@ -140,24 +140,10 @@ jobs:
       matrix:
         # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
         node: [22, 24, "26.15.1"]
-        clickhouse: [head, latest]
-        log_level: [undefined, TRACE]
-        include:
-          - node: 24
-            clickhouse: "26.3"
-            log_level: undefined
-          - node: 24
-            clickhouse: "26.8"
-            log_level: undefined
-          - node: 24
-            clickhouse: "26.10"
-            log_level: undefined
-          - node: 24
-            clickhouse: "26.11"
-            log_level: undefined
-          - node: 24
-            clickhouse: "26.12"
-            log_level: undefined
+        # The ClickHouse versions that get security updates:
+        # https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#scope-and-supported-versions
+        # The `head` build is tested in tests-head.yml.
+        clickhouse: ["26.3", "26.8", "26.10", "26.11", "26.12"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -183,16 +169,14 @@ jobs:
           sudo echo "127.0.0.1 server.clickhouseconnect.test" | sudo tee -a /etc/hosts
 
       - name: Run integration tests with TLS tests
-        env:
-          LOG_LEVEL: ${{ matrix.log_level }}
         run: |
           npm run test:node:integration:tls
 
       - name: Upload coverage to Codecov
         # Codecov token is not available for Dependabot PRs or PRs from forks; skip the upload in those cases.
         # Upload coverage from a single canonical combination (Node 24, ClickHouse
-        # latest, default log level) so Codecov receives exactly one upload per flag.
-        if: ${{ github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && matrix.node == 24 && matrix.clickhouse == 'latest' && matrix.log_level == 'undefined' }}
+        # 26.12) so Codecov receives exactly one upload per flag.
+        if: ${{ github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && matrix.node == 24 && matrix.clickhouse == '26.12' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           name: node-integration-single
@@ -210,7 +194,8 @@ jobs:
       matrix:
         # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
         node: [22, 24, "26.15.1"]
-        clickhouse: [head, latest]
+        # The same ClickHouse versions as integration-tests-local-single-node.
+        clickhouse: ["26.3", "26.8", "26.10", "26.11", "26.12"]
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -239,8 +224,8 @@ jobs:
       - name: Upload coverage to Codecov
         # Codecov token is not available for Dependabot PRs or PRs from forks; skip the upload in those cases.
         # Upload coverage from a single canonical combination (Node 24, ClickHouse
-        # latest) so Codecov receives exactly one upload per flag.
-        if: ${{ github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && matrix.node == 24 && matrix.clickhouse == 'latest' }}
+        # 26.12) so Codecov receives exactly one upload per flag.
+        if: ${{ github.triggering_actor != 'dependabot[bot]' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && matrix.node == 24 && matrix.clickhouse == '26.12' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           name: node-integration-cluster

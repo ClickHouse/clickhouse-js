@@ -46,7 +46,7 @@ Each client release supports the ClickHouse versions that get security updates
 on its release date. The
 [ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support)
 gives these versions. The CI of the client repository tests the versions that
-get security updates now, and also the `head` and `latest` builds of ClickHouse.
+get security updates now, and tests the `head` build of ClickHouse every night.
 A row of the table keeps the versions of its release date, also when the CI no
 longer tests one of them.
 

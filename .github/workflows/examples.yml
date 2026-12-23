@@ -89,7 +89,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        clickhouse: [head, latest]
+        # The newest ClickHouse version that gets security updates:
+        # https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#scope-and-supported-versions
+        clickhouse: ["26.12"]
         package: [node, web]
     defaults:
       run:
