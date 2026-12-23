@@ -73,9 +73,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
-        node: [22, 24, "26.15.1"]
-        clickhouse: [head, latest]
+        node: [24]
+        # The ClickHouse versions that get security updates:
+        # https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#scope-and-supported-versions
+        # The RowBinary encoding of some types changes between these versions.
+        # The `head` build is tested in tests-head.yml.
+        clickhouse: ["26.3", "26.8", "26.9", "26.10", "26.11"]
+        # The decoder is plain byte code, so the other supported Node.js
+        # versions run only on the newest ClickHouse version.
+        include:
+          - node: 22
+            clickhouse: "26.11"
+          # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+          - node: "26.15.1"
+            clickhouse: "26.11"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
