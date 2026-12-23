@@ -91,7 +91,7 @@ jobs:
       matrix:
         # The newest ClickHouse version that gets security updates:
         # https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#scope-and-supported-versions
-        clickhouse: ["26.11"]
+        clickhouse: ["26.12"]
         package: [node, web]
     defaults:
       run:

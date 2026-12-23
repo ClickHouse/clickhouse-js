@@ -12,9 +12,9 @@ coverage:
 # commit:
 #
 #   - Node.js flags upload only from Node 24 (local integration flags also require
-#     ClickHouse 26.11).
+#     ClickHouse 26.12).
 #   - Web flags upload only from Chromium (local integration flags also require
-#     ClickHouse 26.11).
+#     ClickHouse 26.12).
 #
 #   flag                       workflow / job
 #   node-unit                  node / unit-tests
