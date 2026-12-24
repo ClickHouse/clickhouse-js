@@ -7,6 +7,12 @@
 
 # 0.2.1
 
+## Bug fixes
+
+- `typeStringToReader` now throws `RowBinaryTypeError` for an `Enum8`, `Enum16` or `Enum` type whose elements the server rejects: an element that is not `'name' = number` or `'name'`, a mixed list of both forms after the first element, a value outside the range of the type, or a duplicate name or value. Valid Enum types compile as before. ([#1387])
+
+[#1387]: https://github.com/ClickHouse/clickhouse-js/pull/1387
+
 ## Migration Notes
 
 - Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. ([#1124])
