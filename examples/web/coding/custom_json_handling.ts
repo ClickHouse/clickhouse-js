@@ -11,7 +11,10 @@ const valueSerializer = (value: unknown): unknown => {
     // if you would have put this in the `replacer` parameter of JSON.stringify, (e.x: JSON.stringify(obj, replacerFn))
     // it would have been an ISO string, but since we are serializing before `stringify`ing,
     // it will convert it before the `.toJSON()` method has been called
-    return value.getTime();
+    //
+    // Send a UNIX timestamp in seconds, as a string. ClickHouse 26.8+ reads an unquoted number as seconds,
+    // and earlier versions read it as milliseconds for DateTime64(3). All versions read the string as seconds.
+    return (value.getTime() / 1000).toFixed(3);
   }
 
   if (typeof value === "bigint") {
@@ -53,7 +56,7 @@ await client.insert({
   table: tableName,
   values: [
     {
-      id: BigInt(250000000000000200),
+      id: BigInt("250000000000000200"),
       dt: new Date(),
     },
   ],
