@@ -1,0 +1,223 @@
+name: "head"
+
+# Integration tests against the `head` build of ClickHouse, for the Node.js
+# client, the Web client and the rowbinary skill.
+#
+# The `head` image changes with every upstream build, so a failure here can
+# come from ClickHouse and not from this repository. For this reason these jobs
+# do not run on every PR. The PR and push workflows (tests-node.yml,
+# tests-web.yml, tests-skill-rowbinary.yml) use pinned ClickHouse versions.
+# These jobs run:
+#   - every night, and manually;
+#   - on a PR that has the `tests:run-head` label (as in clickhouse-go): when a
+#     maintainer adds the label, and again on each push while the PR has it.
+#     Remove the label to stop these runs. The jobs need no secrets, so this
+#     also works for PRs from forks.
+
+permissions: {}
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, labeled, synchronize, reopened]
+  schedule:
+    - cron: "0 9 * * *"
+
+# Runs whose jobs are skipped (a PR without the label, or a PR that got some
+# other label) get a group of their own, so they never cancel a head run. The
+# condition must match the `if` of the test jobs.
+concurrency:
+  group: >-
+    ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')))
+    && format('{0}-{1}', github.workflow, github.ref) || format('{0}-skipped-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: true
+
+env:
+  # Network resilience: npm's default of 2 fetch retries is not enough for
+  # the transient registry errors (ECONNRESET) we regularly hit in CI.
+  NPM_CONFIG_FETCH_RETRIES: "5"
+  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: "10000"
+  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: "60000"
+  NPM_CONFIG_FETCH_TIMEOUT: "600000"
+  CLICKHOUSE_VERSION: head
+
+jobs:
+  node-integration-tests-local-single-node:
+    # On PRs, run only when the PR has the `tests:run-head` label. Adding some
+    # other label does not run the jobs again.
+    # Keep in sync with the workflow-level `concurrency` group.
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
+        # Some log code runs only at the TRACE level. The TRACE jobs run only
+        # here, not on every PR.
+        log_level: [undefined, TRACE]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start ClickHouse (version - head) in Docker
+        uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+        with:
+          compose-file: "docker-compose.yml"
+          down-flags: "--volumes"
+
+      - name: Setup NodeJS ${{ matrix.node }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install dependencies
+        run: |
+          npm ci
+
+      - name: Add ClickHouse TLS instance to /etc/hosts
+        run: |
+          sudo echo "127.0.0.1 server.clickhouseconnect.test" | sudo tee -a /etc/hosts
+
+      - name: Run integration tests with TLS tests
+        env:
+          LOG_LEVEL: ${{ matrix.log_level }}
+        run: |
+          npm run test:node:integration:tls
+
+  node-integration-tests-local-cluster:
+    # Keep in sync with the workflow-level `concurrency` group.
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start ClickHouse cluster (version - head) in Docker
+        uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+        with:
+          compose-file: "docker-compose.yml"
+          down-flags: "--volumes"
+
+      - name: Setup NodeJS ${{ matrix.node }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install dependencies
+        run: |
+          npm ci
+
+      - name: Run integration tests
+        run: |
+          npm run test:node:integration:local_cluster
+
+  web-all-tests-local-single-node:
+    # Keep in sync with the workflow-level `concurrency` group.
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox] # We're not testing in WebKit atm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start ClickHouse (version - head) in Docker
+        uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+        with:
+          compose-file: "docker-compose.yml"
+          down-flags: "--volumes"
+
+      - name: Setup NodeJS
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npx playwright install ${{ matrix.browser }}
+
+      - name: Run all web tests
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          npm run test:web:all
+
+  web-integration-tests-local-cluster:
+    # Keep in sync with the workflow-level `concurrency` group.
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox] # We're not testing in WebKit atm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start ClickHouse cluster (version - head) in Docker
+        uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+        with:
+          compose-file: "docker-compose.yml"
+          down-flags: "--volumes"
+
+      - name: Setup NodeJS
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npx playwright install ${{ matrix.browser }}
+
+      - name: Run web cluster tests
+        env:
+          BROWSER: ${{ matrix.browser }}
+        run: |
+          npm run test:web:integration:local_cluster
+
+  skill-rowbinary-tests:
+    # Keep in sync with the workflow-level `concurrency` group.
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'tests:run-head') && (github.event.action != 'labeled' || github.event.label.name == 'tests:run-head')) }}
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: skills/clickhouse-js-node-rowbinary
+    strategy:
+      fail-fast: false
+      matrix:
+        # Pin Node.js 26 to 26.15.1 (CVE-2026-143945). 26.0.0–26.15.0 are affected.
+        node: [22, 24, "26.15.1"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Start ClickHouse (version - head) in Docker
+        uses: hoverkraft-tech/compose-action@b659c744ee9bed25aea2307c017ad849bd104433 # v3.2.0
+        with:
+          # The skill suite only needs the single-node HTTP server on :8123.
+          compose-file: "docker-compose.yml"
+          services: "clickhouse"
+          down-flags: "--volumes"
+
+      - name: Setup NodeJS ${{ matrix.node }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      # This job checks the RowBinary encodings of the `head` server, so it uses
+      # the @clickhouse/datatype-parser from the lockfile of the skill. On PRs,
+      # tests-skill-rowbinary.yml tests the skill with the parser of this checkout.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test

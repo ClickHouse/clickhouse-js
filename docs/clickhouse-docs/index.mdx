@@ -44,11 +44,13 @@ As soon as a Node.js version approaches End-Of-Life, the client drops support fo
 
 Current Node.js versions support:
 
-| Node.js version | Supported? |
-|-----------------|------------|
-| 26.x            | ✔          |
-| 24.x            | ✔          |
-| 22.x            | ✔          |
+| Node.js version | Supported? | Post-quantum TLS |
+|-----------------|------------|------------------|
+| 26.x            | ✔          | All releases     |
+| 24.x            | ✔          | 24.5.0 or later  |
+| 22.x            | ✔          | 22.20.0 or later |
+
+The Post-quantum TLS column gives the official Node.js builds that offer the hybrid post-quantum key exchange `X25519MLKEM768` by default. See [Post-quantum TLS](/integrations/language-clients/js/index#post-quantum-tls).
 
 ## Environment requirements (web) {#environment-requirements-web}
 
@@ -70,11 +72,14 @@ npm i @clickhouse/client-web
 
 ## Compatibility with ClickHouse {#compatibility-with-clickhouse}
 
-| Client version | ClickHouse |
-|----------------|------------|
-| 1.12.0         | 24.8+      |
+Each client release supports the ClickHouse versions that get security updates on its release date. The [ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support) gives these versions. The CI of the client repository tests the versions that get security updates now, and tests the `head` build of ClickHouse every night. A row of the table keeps the versions of its release date, also when the CI no longer tests one of them.
 
-Likely, the client will work with the older versions, too; however, this is best-effort support and isn't guaranteed. If you have a ClickHouse version older than 23.3, please refer to [ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md) and consider upgrading.
+| Client version  | ClickHouse                     |
+|-----------------|--------------------------------|
+| 1.26.x          | 26.3, 26.8, 26.9, 26.10, 26.11 |
+| 1.12.0 – 1.25.x | 24.8+                          |
+
+Other ClickHouse versions may work too; however, this is best-effort support and isn't guaranteed. For a ClickHouse version that is newer than your client release, use the latest client release.
 
 ## Examples {#examples}
 
@@ -138,7 +143,7 @@ When creating a client instance, the following connection settings can be adjust
 | Setting                                                                    | Description                                                 | Default Value | See Also                                                                                             |
 |----------------------------------------------------------------------------|-------------------------------------------------------------|---------------|------------------------------------------------------------------------------------------------------|
 | **max_open_connections**?: number                                          | A maximum number of connected sockets to allow per host.    | `10`          | -                                                                                                    |
-| **tls**?: `{ **ca_cert**: Buffer, **cert**?: Buffer, **key**?: Buffer }`   | Configure TLS certificates.                                 | -             | [TLS docs](/integrations/language-clients/js/index#tls-certificates-nodejs-only)                                                     |
+| **tls**?: `{ **ca_cert**: Buffer, **cert**?: Buffer, **key**?: Buffer }`   | Configure TLS certificates. Needs an `https://` URL.        | -             | [TLS docs](/integrations/language-clients/js/index#tls-certificates-nodejs-only)                                                     |
 | **keep_alive**?: `{ **enabled**?: boolean, **idle_socket_ttl**?: number }` | -                                                           | -             | [Keep Alive docs](/integrations/language-clients/js/index#keep-alive-configuration-nodejs-only)                                      |
 | **http_agent**?: http.Agent \| https.Agent <br/><Badge color="green" icon="flask">Experimental</Badge>       | Custom HTTP agent for the client.                           | -             | [HTTP agent docs](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only)                           |
 | **set_basic_auth_header**?: boolean <br/><Badge color="green" icon="flask">Experimental</Badge>              | Set the `Authorization` header with basic auth credentials. | `true`        | [this setting usage in the HTTP agent docs](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) |
@@ -844,9 +849,9 @@ The related JS type is relevant for any `JSON*` formats except the ones that rep
 | Type                   | Status          | JS type                    |
 |------------------------|-----------------|----------------------------|
 | UInt8/16/32            | ✔️              | number                     |
-| UInt64/128/256         | ✔️ ❗- see below | string                     |
+| UInt64/128/256         | ✔️ ❗- see below | number (string before 25.8) |
 | Int8/16/32             | ✔️              | number                     |
-| Int64/128/256          | ✔️ ❗- see below | string                     |
+| Int64/128/256          | ✔️ ❗- see below | number (string before 25.8) |
 | Float32/64             | ✔️              | number                     |
 | Decimal                | ✔️ ❗- see below | number                     |
 | Boolean                | ✔️              | boolean                    |
@@ -952,8 +957,9 @@ See [this example](https://github.com/ClickHouse/clickhouse-js/blob/main/example
 
 ### Integral types: Int64, Int128, Int256, UInt64, UInt128, UInt256 {#integral-types-int64-int128-int256-uint64-uint128-uint256}
 
-Though the server can accept it as a number, it is returned as a string in `JSON*` family output formats to avoid
-integer overflow as max values for these types are bigger than `Number.MAX_SAFE_INTEGER`.
+In JSON output formats such as `JSONEachRow`, these types are returned as numbers by default since ClickHouse 25.8;
+before 25.8 they defaulted to strings. Formats such as `JSONStringsEachRow` and `JSONCompactStringsEachRow`
+return values as strings regardless. Values outside JavaScript’s safe integer range may lose precision when read as numbers.
 
 This behavior, however, can be modified
 with [`output_format_json_quote_64bit_integers` setting](/reference/settings/formats#output_format_json_quote_64bit_integers)
@@ -963,11 +969,12 @@ with [`output_format_json_quote_64bit_integers` setting](/reference/settings/for
 
 ```ts
 const resultSet = await client.query({
-  query: 'SELECT * from system.numbers LIMIT 1',
+  query: 'SELECT toUInt64(9007199254740993) AS number',
   format: 'JSONEachRow',
+  clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
 })
 
-expect(await resultSet.json()).toEqual([ { number: '0' } ])
+expect(await resultSet.json()).toEqual([ { number: '9007199254740993' } ])
 ```
 
 ```ts
@@ -1126,6 +1133,9 @@ You can find the default Logger implementation [here](https://github.com/ClickHo
 Node.js client optionally supports both basic (Certificate Authority only)
 and mutual (Certificate Authority and client certificates) TLS.
 
+The `tls` option needs an `https://` URL. With an `http://` URL, the client ignores the `tls` option and connects in plain text.
+It sends the credentials and the data unencrypted, and it does not send a client certificate. The client gives no error or warning about the ignored option.
+
 Basic TLS configuration example, assuming that you have your certificates in `certs` folder
 and CA file name is `CA.pem`:
 
@@ -1154,7 +1164,49 @@ const client = createClient({
 })
 ```
 
+For the client certificate, use an ECDSA key on the P-384 curve, or an RSA key of 3072 bits or more.
+These are classical keys: the key type does not make the client authentication post-quantum.
+For example, this command makes a P-384 key and a certificate request for it:
+
+```sh
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes -keyout client.key -out client.csr -subj "/CN=<common name>"
+```
+
+Your CA signs the request. Set `username` to a ClickHouse user that accepts this common name, for example a user created with `CREATE USER <username> IDENTIFIED WITH ssl_certificate CN '<common name>'`.
+
 See full examples for [basic](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/security/basic_tls.ts) and [mutual](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/security/mutual_tls.ts) TLS in the repository.
+
+### Post-quantum TLS {#post-quantum-tls}
+
+The client does not choose the TLS key exchange. For the Node.js client, the OpenSSL library of the Node.js runtime decides which key exchanges the client offers, and the server selects one of them.
+With OpenSSL 3.5 or later, Node.js offers the hybrid post-quantum key exchange `X25519MLKEM768` first in TLS 1.3, and no client configuration is necessary.
+For the web client, the browser or the runtime decides which key exchanges it offers.
+
+The official Node.js builds have OpenSSL 3.5 or later in these releases:
+
+- Node.js 22.20.0 and later 22.x releases.
+- Node.js 24.5.0 and later 24.x releases.
+- All Node.js 26.x releases.
+
+Node.js 22.0–22.19 and 24.0–24.4 have OpenSSL 3.0, which offers only classical key exchanges.
+A Node.js build that uses the OpenSSL library of the operating system (for example, a package of a Linux distribution) uses the OpenSSL version of the operating system.
+To see the OpenSSL version of your runtime:
+
+```sh
+node -p process.versions.openssl
+```
+
+The server must also support `X25519MLKEM768`. ClickHouse supports it from version 25.11, and from 25.8.23 in the 25.8 LTS release.
+A TLS proxy or load balancer between the client and the server negotiates the key exchange with the client.
+If one side does not support `X25519MLKEM768`, the connection uses a classical key exchange.
+A server that requires `X25519MLKEM768` refuses a client that has OpenSSL before 3.5: the request fails with an `EPROTO` error and the message `alert handshake failure`.
+For the server side, and for how to see the key exchange of a connection, see [Does ClickHouse use post-quantum cryptography?](https://clickhouse.com/docs/resources/support-center/knowledge-base/general-faqs/post-quantum-cryptography).
+
+A [custom HTTPS agent](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) with the `ecdhCurve` option offers only the groups in that option: the option replaces the default list. Include `X25519MLKEM768` to keep the post-quantum key exchange.
+To also connect to a server without it, include the classical groups that the server supports, for example `X25519`, `P-256` and `P-384`: `ecdhCurve: 'X25519MLKEM768:X25519:P-256:P-384'`.
+A list that has no group that the server supports fails with an `EPROTO` error and the message `alert handshake failure`.
+OpenSSL before 3.5 does not know `X25519MLKEM768`: on such a runtime, each request with `X25519MLKEM768` in the list fails with `Failed to set ECDH curve` (`ERR_CRYPTO_OPERATION_FAILED`).
+Of the hybrid groups, Node.js offers only `X25519MLKEM768` by default. For a server that requires another hybrid group, for example `SecP384r1MLKEM1024`, set `ecdhCurve` to a list with that group and the default groups that you need, for example `SecP384r1MLKEM1024:X25519MLKEM768:X25519:P-256:P-384`.
 
 ### Keep-alive configuration (Node.js only) {#keep-alive-configuration-nodejs-only}
 
@@ -1370,7 +1422,6 @@ const client = createClient({
   // With a custom HTTPS agent, the client won't use the default HTTPS connection implementation; the headers should be provided manually
   http_headers: {
     'X-ClickHouse-User': 'username',
-    'X-ClickHouse-Key': 'password',
     'X-ClickHouse-SSL-Certificate-Auth': 'on',
   },
   // Important: authorization header conflicts with the TLS headers; disable it.
@@ -1384,7 +1435,7 @@ With certificates _and_ a custom _HTTPS_ Agent, it is likely necessary to disabl
 
 - There are no data mappers for the result sets, so only language primitives are used. Certain data type mappers are planned with [RowBinary format support](https://github.com/ClickHouse/clickhouse-js/issues/216).
 - There are some [Decimal* and Date\* / DateTime\* data types caveats](/integrations/language-clients/js/index#datedate32-types-caveats).
-- When using JSON* family formats, numbers larger than Int32 are represented as strings, as Int64+ types maximum values are larger than `Number.MAX_SAFE_INTEGER`. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
+- In formats such as `JSONEachRow`, Int64+ values default to numbers since ClickHouse 25.8 (strings before 25.8); `JSONStringsEachRow` and other `*Strings*` formats return strings. Values outside JavaScript’s safe integer range may lose precision. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
 
 ## Known limitations (web) {#known-limitations-web}
 
