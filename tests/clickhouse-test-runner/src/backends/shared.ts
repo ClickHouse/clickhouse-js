@@ -11,6 +11,7 @@ import { resolveHttpPort, type ParsedArgs } from "../args.js";
 import {
   bareWord,
   depthChange,
+  identifierName,
   leadingKeyword,
   significantTokens,
 } from "../lexer.js";
@@ -277,17 +278,6 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function unquoteIdentifier(text: string): string {
-  const q = text.charAt(0);
-  const body = text.slice(1, -1);
-  // Unicode quotes have no escapes.
-  if (q === "“") return body;
-  return body
-    .split(q + q)
-    .join(q)
-    .replace(/\\(.)/g, "$1");
-}
-
 /**
  * The database name of a `USE` statement. A `{name:Identifier}` query
  * parameter is replaced by its value.
@@ -309,10 +299,9 @@ export function parseUseDatabase(
     return params[tokens[1] ? textOf(tokens[1]) : ""] ?? null;
   }
   if (tokens.length > 1) return null;
-  if (first.type === "QuotedIdentifier") {
-    return unquoteIdentifier(textOf(first));
-  }
-  return bareWord(sql, first) === "" ? null : textOf(first);
+  return first.type === "BareWord" || first.type === "QuotedIdentifier"
+    ? identifierName(sql, first)
+    : null;
 }
 
 /**
@@ -333,10 +322,13 @@ export function parseSetAssignments(sql: string): Record<string, string> {
     start = i + 1;
     const eq = part.findIndex((p) => p.type === "Equals");
     if (eq < 1 || eq === part.length - 1) return;
-    const name = sql.slice(part[0]!.begin, part[eq - 1]!.end);
+    const name =
+      eq === 1
+        ? identifierName(sql, part[0]!)
+        : sql.slice(part[0]!.begin, part[eq - 1]!.end);
     const first = part[eq + 1]!;
     const value = sql.slice(first.begin, part.at(-1)!.end);
-    const quoted = first === part.at(-1) && first.type === "StringLiteral";
+    const quoted = first === part.at(-1) && /^['‘]/.test(value);
     out[name] = quoted ? value.slice(1, -1) : value;
   });
   return out;

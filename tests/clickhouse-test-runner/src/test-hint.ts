@@ -10,7 +10,7 @@
 // clickhouse-connect (clickhouse_test_runner/hint.py).
 
 import { ERROR_CODES } from "./error-codes.js";
-import { isSignificant, lex } from "./lexer.js";
+import { isSignificant, lex, significantTokens } from "./lexer.js";
 
 export interface TestHint {
   /** Codes of `serverError` (or `error`). */
@@ -60,7 +60,7 @@ export function hintLabel(h: TestHint): string {
 }
 
 function hintWords(body: string): string[] {
-  return body.match(/,|[^\s,]+/g) ?? [];
+  return significantTokens(body).map((t) => body.slice(t.begin, t.end));
 }
 
 function parseHintBody(h: TestHint, body: string, leading: boolean): void {
@@ -113,7 +113,7 @@ function parseHintBody(h: TestHint, body: string, leading: boolean): void {
 export function parseTestHint(full: string): TestHint {
   const h = emptyHint();
   let leading = true;
-  for (const t of lex(full)) {
+  for (const t of [...lex(full)]) {
     if (isSignificant(t)) leading = false;
     if (t.type !== "Comment") continue;
     const body = /\{([^}]*)\}/.exec(full.slice(t.begin, t.end));

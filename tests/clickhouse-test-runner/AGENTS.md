@@ -90,12 +90,12 @@ These are **not** environment causes. Find the bug:
 The server version and the upstream tests are pinned together in [`clickhouse-version`](clickhouse-version). A new ClickHouse release changes nothing in CI until a PR bumps the pin, so other PRs do not fail because of a release. Bump the pin in a PR of its own, and make that PR pass before it merges:
 
 1. Select the version: a full version with a server image tag and a `v<version>-stable` or `v<version>-lts` tag upstream, normally the version of the `latest` image.
-2. Try it: start a manual run with the `clickhouse_version` input, or run the allowlists locally on that version (`fetch-upstream.sh <version>`, and a fresh server of that version).
-3. For each allowlisted test that now fails, find the cause (rule 1). A release changes the tests and the server output, so many tests can fail at the same time with no change in the client. Run the same test through the real client (`run-with-real-client.sh`) on the same server.
-4. Run the known failures (`KNOWN_FAILURES=all`), with each backend. Enable the tests that pass now.
-5. Fix the names of allowlisted tests that the run reports as not in the checkout (upstream renamed or removed them).
-6. You can also try the new tests of the release (see "Grow the allowlist" in the README).
-7. Compare `upstream/Lexer.cpp` of the installed `@clickhouse/lexer` with `src/Parsers/Lexer.cpp` of the new tag. When the rules are different, change `@clickhouse/lexer` in `package.json` to the version that fits the new tag.
+2. Compare `upstream/Lexer.cpp` of the installed `@clickhouse/lexer` with `src/Parsers/Lexer.cpp` of the new tag in ClickHouse/ClickHouse. When the rules are different, change `@clickhouse/lexer` in `package.json` and the root `package-lock.json` to the version that fits the new tag.
+3. Try it: start a manual run with the `clickhouse_version` input, or run the allowlists locally on that version (`fetch-upstream.sh <version>`, and a fresh server of that version).
+4. For each allowlisted test that now fails, find the cause (rule 1). A release changes the tests and the server output, so many tests can fail at the same time with no change in the client. Run the same test through the real client (`run-with-real-client.sh`) on the same server.
+5. Run the known failures (`KNOWN_FAILURES=all`), with each backend. Enable the tests that pass now.
+6. Fix the names of allowlisted tests that the run reports as not in the checkout (upstream renamed or removed them).
+7. You can also try the new tests of the release (see "Grow the allowlist" in the README).
 8. Change `clickhouse-version`, run `fetch-upstream.sh`, and commit the `src/error-codes.ts` that it generates.
 
 ## Keep the documents in sync

@@ -41,13 +41,19 @@ export interface Token {
   end: number;
 }
 
+let activeCall = 0;
+
 /**
- * The tokens of `text` from the offset `from` to the end. Whitespace, comments
- * and errors are tokens too, so the tokens cover all of the text.
+ * Read the tokens of `text` from the offset `from` to the end. Whitespace,
+ * comments and errors are tokens too, so the tokens cover all of the text. All
+ * calls use the same memory: a new call ends the one before it.
  */
-export function lex(text: string, from = 0): Token[] {
+export function* lex(text: string, from = 0): Generator<Token, undefined> {
+  const call = ++activeCall;
   const bytes = Buffer.from(text.slice(from));
   // The buffers must start at `__heap_base`: the stack of the module is below.
+  // `clickhouse_lexer_size.value` is the address of the size, 1024. That is more
+  // than the size, and the package uses it in the same way.
   const lexer = wasm.__heap_base.value;
   const textBegin = lexer + wasm.clickhouse_lexer_size.value;
   const textEnd = textBegin + bytes.length;
@@ -58,17 +64,17 @@ export function lex(text: string, from = 0): Token[] {
   const memory = Buffer.from(wasm.memory.buffer);
   memory.set(bytes, textBegin);
 
-  const out: Token[] = [];
   let begin = from;
   let byteBegin = textBegin;
   wasm.clickhouse_lexer_create(lexer, textBegin, textEnd, 0);
   for (;;) {
     const type = wasm.clickhouse_lexer_next_token(lexer, outBegin, outEnd);
-    if (wasm.clickhouse_lexer_token_is_end(type)) return out;
+    if (wasm.clickhouse_lexer_token_is_end(type)) return;
     const byteEnd = memory.readUInt32LE(outEnd);
     // The lexer counts UTF-8 bytes, a token has offsets in the string.
     const end = begin + memory.toString("utf8", byteBegin, byteEnd).length;
-    out.push({ type: TOKEN_NAMES[type]!, begin, end });
+    yield { type: TOKEN_NAMES[type]!, begin, end };
+    if (call !== activeCall) throw new Error("Another lex() call is active");
     begin = end;
     byteBegin = byteEnd;
   }
@@ -80,12 +86,26 @@ export function isSignificant(t: Token): boolean {
 
 /** The tokens of `text` without whitespace and comments. */
 export function significantTokens(text: string): Token[] {
-  return lex(text).filter(isSignificant);
+  return [...lex(text)].filter(isSignificant);
 }
 
 /** The upper-case text of a bare word, or "" for another token or no token. */
 export function bareWord(text: string, t: Token | undefined): string {
   return t?.type === "BareWord" ? text.slice(t.begin, t.end).toUpperCase() : "";
+}
+
+/** The name in an identifier token, without its quotes. */
+export function identifierName(text: string, t: Token): string {
+  const name = text.slice(t.begin, t.end);
+  if (t.type !== "QuotedIdentifier") return name;
+  const q = name.charAt(0);
+  const body = name.slice(1, -1);
+  // Unicode quotes have no escapes.
+  if (q === "“") return body;
+  return body
+    .split(q + q)
+    .join(q)
+    .replace(/\\(.)/g, "$1");
 }
 
 /** 1 for an opening parenthesis or bracket, -1 for a closing one, else 0. */
@@ -107,8 +127,10 @@ export function depthChange(t: Token): number {
  * opening parentheses (`(SELECT ...)`).
  */
 export function leadingKeyword(sql: string): string {
-  const first = significantTokens(sql).find(
-    (t) => t.type !== "OpeningRoundBracket",
-  );
-  return bareWord(sql, first);
+  for (const t of lex(sql)) {
+    if (isSignificant(t) && t.type !== "OpeningRoundBracket") {
+      return bareWord(sql, t);
+    }
+  }
+  return "";
 }

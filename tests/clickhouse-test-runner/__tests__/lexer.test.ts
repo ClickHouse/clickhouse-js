@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { lex } from "../src/lexer.js";
 
 function tokens(text: string, from = 0): [string, string][] {
-  return lex(text, from).map((t) => [t.type, text.slice(t.begin, t.end)]);
+  return [...lex(text, from)].map((t) => [t.type, text.slice(t.begin, t.end)]);
 }
 
 describe("lex", () => {
@@ -38,8 +38,15 @@ describe("lex", () => {
 
   it("reads a long text of unknown characters in one pass", () => {
     const text = "\u044f".repeat(200_000) + ";";
-    const last = lex(text).at(-1);
+    const last = [...lex(text)].at(-1);
     expect(last).toEqual({ type: "Semicolon", begin: 200_000, end: 200_001 });
+  });
+
+  it("does not go on after another call", () => {
+    const first = lex("a b");
+    first.next();
+    lex("c").next();
+    expect(() => first.next()).toThrow("Another lex() call is active");
   });
 
   it("starts at the given offset", () => {

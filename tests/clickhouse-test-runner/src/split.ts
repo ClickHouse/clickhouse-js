@@ -5,6 +5,7 @@
 import {
   bareWord,
   depthChange,
+  identifierName,
   isSignificant,
   lex,
   type Token,
@@ -79,13 +80,13 @@ export function testTagsLength(text: string): number {
 }
 
 /**
- * SQL words that can follow a column or an alias named `format`, as in
+ * SQL words that can follow a table, a column or an alias named `format`, as in
  * `INSERT INTO t SELECT format FROM s`. No format has such a name, so after
  * FORMAT they show an identifier, not the FORMAT clause.
  */
 const CLAUSE_KEYWORDS = new Set(
   (
-    "FROM WHERE PREWHERE AS AND OR NOT IN IS LIKE ILIKE BETWEEN GROUP ORDER LIMIT OFFSET " +
+    "SELECT FORMAT FROM WHERE PREWHERE AS AND OR NOT IN IS LIKE ILIKE BETWEEN GROUP ORDER LIMIT OFFSET " +
     "HAVING QUALIFY WINDOW UNION EXCEPT INTERSECT JOIN INNER LEFT RIGHT FULL CROSS ARRAY " +
     "ON USING SETTINGS INTO ASC DESC ASCENDING DESCENDING NULLS COLLATE WITH THEN ELSE END WHEN OVER GLOBAL " +
     "DIV MOD REGEXP FINAL SAMPLE FILL TIES BY"
@@ -96,50 +97,85 @@ export function isClauseKeyword(word: string): boolean {
   return CLAUSE_KEYWORDS.has(word.toUpperCase());
 }
 
+/** The token at an index, or undefined after the end of the text. */
+type TokenAt = (i: number) => Token | undefined;
+
 /**
- * The offset of the inline data when the FORMAT keyword at `tokens[i]` starts
- * the inline data of an INSERT statement, else -1. The Values format is
- * excluded: its data ends at `;`, as a query does.
+ * The tokens of `text` from the offset `from`. A token is read when it is
+ * needed, so the lexer does not read inline data, which is not SQL.
  */
-function insertDataStart(text: string, tokens: Token[], i: number): number {
-  let j = i + 1;
-  while (j < tokens.length && !isSignificant(tokens[j]!)) j++;
-  const name = tokens[j];
-  const word = bareWord(text, name);
-  if (name === undefined || word === "" || word === "VALUES") return -1;
-  return CLAUSE_KEYWORDS.has(word) ? -1 : name.end;
+function tokenReader(text: string, from: number): TokenAt {
+  const source = lex(text, from);
+  const tokens: Token[] = [];
+  return (i) => {
+    while (tokens.length <= i) {
+      const next = source.next();
+      if (next.done) return undefined;
+      tokens.push(next.value);
+    }
+    return tokens[i];
+  };
+}
+
+/** The index of the first significant token from `i` on, or of the end. */
+function nextSignificant(at: TokenAt, i: number): number {
+  let t = at(i);
+  while (t !== undefined && !isSignificant(t)) t = at(++i);
+  return i;
 }
 
 /**
- * The end of the statement that starts at `tokens[first]`: the offset of its
+ * The offset of the inline data when the FORMAT keyword at the index `i` starts
+ * the inline data of an INSERT statement, else -1. The Values format is
+ * excluded: its data ends at `;`, as a query does.
+ */
+function insertDataStart(text: string, at: TokenAt, i: number): number {
+  const name = at(nextSignificant(at, i + 1));
+  if (name?.type !== "BareWord" && name?.type !== "QuotedIdentifier") return -1;
+  if (identifierName(text, name).toUpperCase() === "VALUES") return -1;
+  return isClauseKeyword(bareWord(text, name)) ? -1 : name.end;
+}
+
+/**
+ * The end of the statement that starts at the token `first`: the offset of its
  * `;`, of the empty line that ends its inline data, or of the end of the text.
  */
-function statementEnd(text: string, tokens: Token[], first: number): number {
+function statementEnd(
+  text: string,
+  at: TokenAt,
+  first: number,
+): { end: number; inlineData: boolean } {
   let depth = 0;
   let keyword: string | undefined;
   // After a SELECT, the FORMAT clause comes at the end of the SELECT, so after
   // its top-level FROM: `INSERT INTO t SELECT * FROM input('x UInt8') FORMAT
   // TSV`. Before that FROM, `format` is in the select list.
   let inSelectList = false;
-  for (let i = first; i < tokens.length; i++) {
-    const t = tokens[i]!;
-    if (t.type === "Semicolon" && depth <= 0) return t.begin;
+  // A word after AS, FROM or JOIN is a name, as in `FROM format AS select`.
+  let isName = false;
+  let i = first;
+  for (let t = at(i); t !== undefined; t = at(++i)) {
+    if (!isSignificant(t)) continue;
+    if (t.type === "Semicolon" && depth <= 0) {
+      return { end: t.begin, inlineData: false };
+    }
     depth += depthChange(t);
-    const word = bareWord(text, t);
-    if (isSignificant(t)) keyword ??= word;
+    const word: string = isName ? "" : bareWord(text, t);
+    isName = word === "AS" || word === "FROM" || word === "JOIN";
+    keyword ??= word;
     if (depth > 0) continue;
     if (word === "SELECT") inSelectList = true;
     else if (word === "FROM") inSelectList = false;
     else if (word === "FORMAT" && keyword === "INSERT" && !inSelectList) {
-      const dataStart = insertDataStart(text, tokens, i);
+      const dataStart = insertDataStart(text, at, i);
       if (dataStart >= 0) {
         // The inline data ends at an empty line.
         const k = text.indexOf("\n\n", dataStart);
-        return k >= 0 ? k : text.length;
+        return { end: k >= 0 ? k : text.length, inlineData: true };
       }
     }
   }
-  return text.length;
+  return { end: text.length, inlineData: false };
 }
 
 function trimEndSpace(s: string): string {
@@ -158,31 +194,8 @@ function trimEndSpace(s: string): string {
  * - Comment-only text after the last statement is not a statement.
  */
 export function splitStatements(text: string): Statement[] {
-  const out: Statement[] = [];
-  const n = text.length;
   let echo = false;
-  let tokens = lex(text, testTagsLength(text));
-  let i = 0;
-  for (;;) {
-    while (tokens[i]?.type === "Whitespace") i++;
-    if (nextSignificant(tokens, i) === tokens.length) return out;
-    const first = i;
-    const begin = tokens[first]!.begin;
-    const end = statementEnd(text, tokens, first);
-    // Consume the semicolons after the statement.
-    let pos = end;
-    if (text.charAt(end) === ";") {
-      while (tokens[i]!.begin < end) i++;
-      while (tokens[i]?.type === "Semicolon") {
-        pos = tokens[i]!.end;
-        i = nextSignificant(tokens, i + 1);
-      }
-    }
-    // Add the same-line trailing comment when the next statement starts after
-    // the end of this line.
-    let newline = text.indexOf("\n", pos);
-    if (newline < 0) newline = n;
-    if (newline <= (tokens[i]?.begin ?? n)) pos = newline;
+  return statementRanges(text).map(({ begin, end, fullEnd }) => {
     const sql =
       text.charAt(end) === ";"
         ? text.slice(begin, end + 1)
@@ -190,25 +203,55 @@ export function splitStatements(text: string): Statement[] {
     // The last statement has no `;`: clickhouse-client echoes all the rest of
     // the text, with its trailing newlines.
     const full =
-      end === n ? text.slice(begin) : trimEndSpace(text.slice(begin, pos));
+      end === text.length
+        ? text.slice(begin)
+        : trimEndSpace(text.slice(begin, fullEnd));
     const hint = parseTestHint(full);
     if (hint.echo !== null) echo = hint.echo;
-    out.push({ sql, full, hint, echo });
-    i = first;
-    while (i < tokens.length && tokens[i]!.end <= pos) i++;
-    // Inline data is not SQL, so an open quote in it can hide the statements
-    // after it, and a block comment can go on after the line. When a token
-    // covers the start of the next statement, read the tokens again from there.
-    const t = tokens[i];
-    if (t && t.begin < pos && t.type !== "Whitespace") {
-      tokens = lex(text, pos);
-      i = 0;
-    }
-  }
+    return { sql, full, hint, echo };
+  });
 }
 
-/** The index of the first significant token from `i` on, or the length. */
-function nextSignificant(tokens: Token[], i: number): number {
-  while (i < tokens.length && !isSignificant(tokens[i]!)) i++;
-  return i;
+/**
+ * The offsets of each statement: its begin, its end (see `statementEnd`), and
+ * the end of `full`.
+ */
+function statementRanges(
+  text: string,
+): { begin: number; end: number; fullEnd: number }[] {
+  const out: { begin: number; end: number; fullEnd: number }[] = [];
+  const n = text.length;
+  let at = tokenReader(text, testTagsLength(text));
+  let i = 0;
+  for (;;) {
+    while (at(i)?.type === "Whitespace") i++;
+    const first = at(i);
+    if (first === undefined || !at(nextSignificant(at, i))) return out;
+    const { end, inlineData } = statementEnd(text, at, i);
+    let fullEnd = end;
+    if (!inlineData && end < n) {
+      // Consume the semicolons after the statement.
+      let k = i;
+      while (at(k)!.begin < end) k++;
+      while (at(k)?.type === "Semicolon") {
+        fullEnd = at(k)!.end;
+        k = nextSignificant(at, k + 1);
+      }
+      // Add the same-line trailing comment when the next statement starts after
+      // the end of this line.
+      let newline = text.indexOf("\n", fullEnd);
+      if (newline < 0) newline = n;
+      if (newline <= (at(k)?.begin ?? n)) fullEnd = newline;
+    }
+    out.push({ begin: first.begin, end, fullEnd });
+    if (!inlineData) {
+      while ((at(i)?.end ?? Infinity) <= fullEnd) i++;
+      const next = at(i);
+      if (!next || next.begin >= fullEnd || next.type === "Whitespace")
+        continue;
+      // A block comment goes on after the end of the line.
+    }
+    at = tokenReader(text, fullEnd);
+    i = 0;
+  }
 }

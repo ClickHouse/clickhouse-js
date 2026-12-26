@@ -38,6 +38,18 @@ describe("parseTestHint", () => {
     expect(h.echo).toBe(true);
   });
 
+  it("reads the words of a hint with the whitespace of the lexer", () => {
+    expect(
+      parseTestHint("SELECT 1; -- {serverError\u200b62,43}").serverErrors,
+    ).toEqual([62, 43]);
+  });
+
+  it("reads a hint in the inline data of an INSERT", () => {
+    // clickhouse-client does this on purpose, see ClientBase::executeMultiQuery.
+    const sql = "INSERT INTO t FORMAT CSV 'a' -- { serverError 27 }";
+    expect(parseTestHint(sql).serverErrors).toEqual([27]);
+  });
+
   it("ignores braces in strings", () => {
     expect(
       parseTestHint("SELECT '-- { serverError 62 }';").serverErrors,

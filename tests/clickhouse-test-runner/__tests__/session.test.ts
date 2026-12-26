@@ -46,6 +46,14 @@ describe("parseSetAssignments", () => {
     });
   });
 
+  it("reads quoted names", () => {
+    expect(parseSetAssignments('SET “a” = 1, `b` = 2, "c" = 3')).toEqual({
+      a: "1",
+      b: "2",
+      c: "3",
+    });
+  });
+
   it("reads brackets, comments and Unicode quotes", () => {
     expect(
       parseSetAssignments(
