@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { ClickHouseClient } from "@clickhouse/client-common";
 import { createTableWithFields } from "../fixtures/table_with_fields";
-import { createTestClient, isDateTime64FromJSONNumberBroken } from "../utils";
+import { createTestClient } from "../utils";
 
 describe("DateTime", () => {
   let client: ClickHouseClient;
@@ -132,15 +132,12 @@ describe("DateTime", () => {
   });
 
   describe("DateTime64(3)", () => {
-    it("should insert DateTime64(3) and get it back", async ({ skip }) => {
-      if (await isDateTime64FromJSONNumberBroken(client)) {
-        skip("server clamps epoch-ms JSON numbers in DateTime64(3)");
-      }
+    it("should insert DateTime64(3) and get it back", async () => {
       const table = await createTableWithFields(client, "d DateTime64(3)");
       await client.insert({
         table,
         values: [
-          { d: 1662328969123 }, // 2022-09-05 00:02:49.123 GMT+0200
+          { d: "1662328969.123" }, // 2022-09-05 00:02:49.123 GMT+0200
           { d: "2022-09-05 00:02:49.456" }, // assumes column timezone (UTC by default)
         ],
         format: "JSONEachRow",
@@ -173,12 +170,7 @@ describe("DateTime", () => {
       ]);
     });
 
-    it("should insert DateTime64(3) and get it back (different timezone)", async ({
-      skip,
-    }) => {
-      if (await isDateTime64FromJSONNumberBroken(client)) {
-        skip("server clamps epoch-ms JSON numbers in DateTime64(3)");
-      }
+    it("should insert DateTime64(3) and get it back (different timezone)", async () => {
       const table = await createTableWithFields(
         client,
         `d DateTime64(3, 'Asia/Istanbul')`,
@@ -186,7 +178,7 @@ describe("DateTime", () => {
       await client.insert({
         table,
         values: [
-          { d: 1662328969123 }, // 2022-09-05 00:02:49.123 GMT+0200
+          { d: "1662328969.123" }, // 2022-09-05 00:02:49.123 GMT+0200
           { d: "2022-09-05 00:02:49.456" }, // assumes column timezone (Asia/Istanbul)
         ],
         format: "JSONEachRow",
