@@ -3,9 +3,12 @@
 ## Bug fixes
 
 - A query parameter name with a `$`, for example `{x$y:Int32}`, now works when the client sends the query parameters in a multipart request body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters). Before, the client failed with `Invalid multipart part name` before it sent the request. ClickHouse accepts `$` in parameter names, and the same query already worked with the parameters in the URL. ([#1413], [#1415])
+- `ping()` now uses its per-call `auth`, `http_headers`, `query_id`, `session_id`, `role`, `clickhouse_settings` and `abort_signal`. Before, the client ignored them, so a ping with wrong per-call credentials returned `success: true` when the credentials of the client were correct, and an aborted ping continued to wait for the response. ([#1433], [#1437])
 
 [#1413]: https://github.com/ClickHouse/clickhouse-js/issues/1413
 [#1415]: https://github.com/ClickHouse/clickhouse-js/pull/1415
+[#1433]: https://github.com/ClickHouse/clickhouse-js/issues/1433
+[#1437]: https://github.com/ClickHouse/clickhouse-js/pull/1437
 
 # 1.26.0
 

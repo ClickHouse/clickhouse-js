@@ -4,11 +4,15 @@
 
 - A query parameter name with a `$`, for example `{x$y:Int32}`, now works when the client sends the query parameters in a multipart request body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters). Before, the client failed with `Invalid multipart part name` before it sent the request. ClickHouse accepts `$` in parameter names, and the same query already worked with the parameters in the URL. ([#1413], [#1415])
 - (Node.js only) A `query()` that sends its `query_params` as a multipart body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters) now always sends the multipart `Content-Type`. Before, when custom `http_headers` set `Content-Type` in two letter cases, for example `Content-Type` in the client config and `content-type` in the request, Node.js sent the custom value, and the query failed with `SYNTAX_ERROR` (62). ([#1414], [#1417])
+- `ping({ select: true })` now uses its per-call `auth`, `http_headers`, `session_id`, `role` and `clickhouse_settings`. `ping({ select: false })` now uses its per-call `http_headers`. Before, the client ignored them, so a ping with wrong per-call credentials returned `success: true` when the credentials of the client were correct. ([#1433], [#1437])
+- (Node.js only) A request with a per-call `auth: { access_token }` now fails when the client uses custom TLS certificates (`tls`), because this combination is not supported. Before, the client ignored the token and sent its own credentials. ([#1437])
 
 [#1413]: https://github.com/ClickHouse/clickhouse-js/issues/1413
 [#1414]: https://github.com/ClickHouse/clickhouse-js/issues/1414
 [#1415]: https://github.com/ClickHouse/clickhouse-js/pull/1415
 [#1417]: https://github.com/ClickHouse/clickhouse-js/pull/1417
+[#1433]: https://github.com/ClickHouse/clickhouse-js/issues/1433
+[#1437]: https://github.com/ClickHouse/clickhouse-js/pull/1437
 
 # 1.26.0
 

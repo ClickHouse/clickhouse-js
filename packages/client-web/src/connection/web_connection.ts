@@ -6,6 +6,7 @@ import type {
   ConnectionParams,
   ConnInsertParams,
   ConnInsertResult,
+  ConnPingParams,
   ConnPingResult,
   ConnQueryResult,
   ResponseHeaders,
@@ -179,16 +180,27 @@ export class WebConnection implements Connection<ReadableStream> {
     };
   }
 
-  async ping(): Promise<ConnPingResult> {
+  async ping(params: ConnPingParams): Promise<ConnPingResult> {
     // ClickHouse /ping endpoint does not support CORS,
     // so we are using a simple SELECT as a workaround
+
+    // request() assigns `onabort` of the signal that it gets. Give it a signal of
+    // this ping only, so that it does not replace the handler of another operation
+    // that uses the same `abort_signal`.
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort();
+    params.abort_signal?.addEventListener("abort", onAbort);
     try {
       const response = await this.request({
         body: null,
+        params: { ...params, abort_signal: abortController.signal },
         searchParams: toSearchParams({
           database: undefined,
           query: `SELECT 'ping'`,
-          query_id: getQueryId(undefined),
+          clickhouse_settings: params.clickhouse_settings,
+          session_id: params.session_id,
+          role: params.role,
+          query_id: getQueryId(params.query_id),
         }),
         method: "GET",
       });
@@ -204,6 +216,8 @@ export class WebConnection implements Connection<ReadableStream> {
         };
       }
       throw error; // should never happen
+    } finally {
+      params.abort_signal?.removeEventListener("abort", onAbort);
     }
   }
 
@@ -220,7 +234,7 @@ export class WebConnection implements Connection<ReadableStream> {
     headers: prebuiltHeaders,
   }: {
     body: string | null;
-    params?: ConnBaseQueryParams;
+    params?: Omit<ConnBaseQueryParams, "query">;
     searchParams?: URLSearchParams;
     pathname?: string;
     method?: "GET" | "POST";
@@ -346,7 +360,7 @@ export class WebConnection implements Connection<ReadableStream> {
   }
 
   private defaultHeadersWithOverride(
-    params?: ConnBaseQueryParams,
+    params?: Omit<ConnBaseQueryParams, "query">,
   ): Record<string, string> {
     let authHeader: string;
     if (isJWTAuth(params?.auth)) {

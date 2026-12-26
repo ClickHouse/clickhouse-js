@@ -1,6 +1,7 @@
 import {
   type ConnBaseQueryParams,
   isCredentialsAuth,
+  isJWTAuth,
   withCompressionHeaders,
 } from "../common/index";
 import type Http from "http";
@@ -22,10 +23,10 @@ export class NodeHttpsConnection extends NodeBaseConnection {
   }
 
   protected override buildRequestHeaders(
-    params?: ConnBaseQueryParams,
+    params?: Omit<ConnBaseQueryParams, "query">,
   ): Http.OutgoingHttpHeaders {
     if (this.params.tls !== undefined) {
-      if (this.params.auth.type === "JWT") {
+      if (this.params.auth.type === "JWT" || isJWTAuth(params?.auth)) {
         throw new Error(
           "JWT auth is not supported with HTTPS connection using custom certificates",
         );
