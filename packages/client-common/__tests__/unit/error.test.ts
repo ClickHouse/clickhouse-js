@@ -265,10 +265,12 @@ describe("parseError", () => {
     expect(error.message).toBe("line one.");
   });
 
-  // With a JSON-family output format, the server may report an error through
-  // that format: on 24.8 for every error, on later versions for an error raised
-  // while the result is written. These are the response shapes seen for each
-  // format, possibly after other rows (column names, types, data).
+  // With a JSON-family output format and `http_write_exception_in_output_format`
+  // enabled, the server reports an error through that format, both before the
+  // query runs (for example, a syntax error) and while it writes the result.
+  // The setting is 1 by default in 23.9 to 25.10 and 0 by default since 25.11.
+  // These are the response shapes seen for each format, possibly after other
+  // rows (column names, types, data).
   describe("unwraps an error returned through a JSON format", () => {
     const text = `Code: 62. DB::Exception: Syntax error: failed at position 8 ('a"b'): a"b. (SYNTAX_ERROR) (version 24.8.14.39 (official build))`;
     const quoted = JSON.stringify(text);
