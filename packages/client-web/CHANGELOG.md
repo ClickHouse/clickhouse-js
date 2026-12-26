@@ -4,6 +4,8 @@
 
 - `ping({ select: true })` now honors per-call credentials, HTTP headers, session ID, roles, and ClickHouse settings. (Web only) The client also honors `query_id` and `abort_signal`. ([#1438])
 
+- Aborting an `abort_signal` shared by several in-flight requests now cancels every one of them, instead of only the most recently started request. (Web only) ([#1438])
+
 - A query parameter name with a `$`, for example `{x$y:Int32}`, now works when the client sends the query parameters in a multipart request body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters). Before, the client failed with `Invalid multipart part name` before it sent the request. ClickHouse accepts `$` in parameter names, and the same query already worked with the parameters in the URL. ([#1413], [#1415])
 
 [#1413]: https://github.com/ClickHouse/clickhouse-js/issues/1413

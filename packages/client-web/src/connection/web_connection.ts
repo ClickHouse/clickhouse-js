@@ -248,13 +248,19 @@ export class WebConnection implements Connection<ReadableStream> {
       abortController.abort();
     }, this.params.request_timeout);
 
+    // Attach a dedicated listener per request instead of assigning
+    // `onabort`: assigning replaces the handler of any earlier request that
+    // shares the same signal, so aborting would cancel only the newest one.
     let isAborted = false;
-    if (params?.abort_signal !== undefined) {
-      params.abort_signal.onabort = () => {
-        isAborted = true;
-        abortController.abort();
-      };
-    }
+    const abortSignal = params?.abort_signal;
+    const onUserAbort = (): void => {
+      isAborted = true;
+      abortController.abort();
+    };
+    const detachAbortListener = (): void => {
+      abortSignal?.removeEventListener("abort", onUserAbort);
+    };
+    abortSignal?.addEventListener("abort", onUserAbort);
 
     try {
       const headers = withCompressionHeaders({
@@ -279,16 +285,50 @@ export class WebConnection implements Connection<ReadableStream> {
         isSuccessfulResponse(response.status) &&
         !response.headers.has("x-clickhouse-exception-code")
       ) {
-        return response;
+        if (response.body === null) {
+          detachAbortListener();
+          return response;
+        }
+        // Keep forwarding user aborts until the body is fully consumed,
+        // errored or cancelled, so reads that are still streaming can be
+        // cancelled, then detach the listener so that signals shared by
+        // later requests do not accumulate handlers.
+        const source = response.body.getReader();
+        const body = new ReadableStream<Uint8Array>({
+          async pull(controller): Promise<void> {
+            try {
+              const { done, value } = await source.read();
+              if (done) {
+                detachAbortListener();
+                controller.close();
+              } else {
+                controller.enqueue(value);
+              }
+            } catch (error) {
+              detachAbortListener();
+              controller.error(error);
+            }
+          },
+          async cancel(reason): Promise<void> {
+            detachAbortListener();
+            await source.cancel(reason);
+          },
+        });
+        return new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
       } else {
-        return Promise.reject(
-          parseError(
-            await getAsText(response.body || new ReadableStream<Uint8Array>()),
-          ),
+        const text = await getAsText(
+          response.body || new ReadableStream<Uint8Array>(),
         );
+        detachAbortListener();
+        return Promise.reject(parseError(text));
       }
     } catch (err) {
       clearTimeout(timeout);
+      detachAbortListener();
       if (isAborted) {
         return Promise.reject(new Error("The user aborted a request."));
       }
