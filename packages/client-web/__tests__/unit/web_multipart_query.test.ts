@@ -256,3 +256,123 @@ describe("[Web] Multipart query params", () => {
     });
   });
 });
+
+describe("[Web] Multipart query params in command() and exec()", () => {
+  it("command() sends the statement and the params as multipart parts with use_multipart_params", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params: true,
+      fetch: fetchStub,
+    });
+
+    const query =
+      "INSERT INTO t SELECT number FROM numbers(10) WHERE number IN {ids:Array(UInt64)}";
+    await adapter.command({
+      query,
+      query_params: { ids: [1, 2, 3] },
+    });
+
+    const { url, init, headers } = lastFetchCall(fetchStub);
+    expect(url).not.toContain("param_ids");
+    expect(url).toContain("query_id=");
+    expect(headers["Content-Type"]).toMatch(
+      /^multipart\/form-data; boundary=----clickhouse-js-/,
+    );
+    expect(headers["Authorization"]).toMatch(/^Basic /);
+    const body = init.body as string;
+    expect(body).toContain('name="query"');
+    expect(body).toContain(query);
+    expect(body).toContain('name="param_ids"');
+    expect(body).toContain("[1,2,3]");
+  });
+
+  it("command() promotes large params to a multipart body with use_multipart_params_auto", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params_auto: true,
+      fetch: fetchStub,
+    });
+
+    await adapter.command({
+      query:
+        "INSERT INTO t SELECT number FROM numbers(5000) WHERE number IN {ids:Array(UInt64)}",
+      query_params: { ids: [...Array(3000).keys()] },
+    });
+
+    const { url, headers } = lastFetchCall(fetchStub);
+    expect(url).not.toContain("param_ids");
+    expect(headers["Content-Type"]).toMatch(/^multipart\/form-data; boundary=/);
+  });
+
+  it("command() keeps small params in the URL with use_multipart_params_auto", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params_auto: true,
+      fetch: fetchStub,
+    });
+
+    await adapter.command({
+      query: "INSERT INTO t VALUES ({v:Int32})",
+      query_params: { v: 42 },
+    });
+
+    const { url, init, headers } = lastFetchCall(fetchStub);
+    expect(url).toContain("param_v=42");
+    expect(headers["Content-Type"]).toBeUndefined();
+    expect(init.body).toBe("INSERT INTO t VALUES ({v:Int32})");
+  });
+
+  it("exec() respects a per-request use_multipart_params_auto override", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({ fetch: fetchStub });
+
+    await adapter.exec({
+      query: "SELECT {big:String}",
+      query_params: { big: "x".repeat(5000) },
+      use_multipart_params_auto: true,
+    });
+
+    const { url, headers } = lastFetchCall(fetchStub);
+    expect(url).not.toContain("param_big");
+    expect(headers["Content-Type"]).toMatch(/^multipart\/form-data; boundary=/);
+  });
+
+  it("command() replaces a custom lowercase content-type header with the multipart one", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params: true,
+      http_headers: { "content-type": "text/plain" },
+      fetch: fetchStub,
+    });
+
+    await adapter.command({
+      query: "INSERT INTO t VALUES ({v:Int32})",
+      query_params: { v: 42 },
+    });
+
+    const { headers } = lastFetchCall(fetchStub);
+    expect(headers["content-type"]).toBeUndefined();
+    expect(new Headers(headers).get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=----clickhouse-js-[^,]*$/,
+    );
+  });
+
+  it("query() replaces a custom lowercase content-type header with the multipart one", async () => {
+    const fetchStub = stubFetch();
+    const adapter = buildWebConnection({
+      use_multipart_params: true,
+      fetch: fetchStub,
+    });
+
+    await adapter.query({
+      query: "SELECT {v:Int32}",
+      query_params: { v: 42 },
+      http_headers: { "content-type": "text/plain" },
+    });
+
+    const { headers } = lastFetchCall(fetchStub);
+    expect(new Headers(headers).get("content-type")).toMatch(
+      /^multipart\/form-data; boundary=----clickhouse-js-[^,]*$/,
+    );
+  });
+});

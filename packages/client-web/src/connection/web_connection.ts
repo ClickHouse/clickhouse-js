@@ -61,29 +61,8 @@ export class WebConnection implements Connection<ReadableStream> {
       this.params.compression.decompress_response,
     );
 
-    const queryParams = params.query_params;
-    const hasQueryParams =
-      queryParams !== undefined && Object.keys(queryParams).length > 0;
-    let useMultipart =
-      hasQueryParams &&
-      (params.use_multipart_params ?? this.params.use_multipart_params);
-    // In auto mode, serialize the params for the URL once with an early
-    // return: a null result means they exceed the URL budget and should be
-    // promoted to a multipart body; otherwise the entries are reused below.
-    let urlParamEntries: [string, string][] | undefined;
-    if (
-      hasQueryParams &&
-      !useMultipart &&
-      (params.use_multipart_params_auto ??
-        this.params.use_multipart_params_auto)
-    ) {
-      const entries = serializeQueryParamsForUrl(queryParams);
-      if (entries === null) {
-        useMultipart = true;
-      } else {
-        urlParamEntries = entries;
-      }
-    }
+    const { useMultipart, urlParamEntries } =
+      this.getQueryParamsTransport(params);
 
     const searchParams = toSearchParams({
       database: this.params.database,
@@ -99,18 +78,17 @@ export class WebConnection implements Connection<ReadableStream> {
     // The `default_format` setting gives the format of a query(). The server
     // uses a custom `X-ClickHouse-Format` header instead of that setting.
     // For this reason, the client does not send the header.
-    const headers = withoutHeader(
+    let headers = withoutHeader(
       this.defaultHeadersWithOverride(params),
       FORMAT_HEADER_NAME,
     );
     if (useMultipart && params.query_params !== undefined) {
-      const boundary = `----clickhouse-js-${crypto.randomUUID()}`;
-      const multipartParts: Record<string, string> = { query: params.query };
-      for (const [key, value] of Object.entries(params.query_params)) {
-        multipartParts[`param_${key}`] = formatQueryParams({ value });
-      }
-      body = buildMultipartBody(multipartParts, boundary);
-      headers["Content-Type"] = `multipart/form-data; boundary=${boundary}`;
+      const multipart = buildMultipartQueryBody(
+        params.query,
+        params.query_params,
+      );
+      body = multipart.body;
+      headers = withMultipartContentType(headers, multipart.content_type);
     }
 
     const response = await this.request({
@@ -296,20 +274,69 @@ export class WebConnection implements Connection<ReadableStream> {
     }
   }
 
+  /** Decides how the query_params of a request travel. With
+   *  `use_multipart_params`, or with `use_multipart_params_auto` when their
+   *  URL-encoded length exceeds the URL budget, they go in a
+   *  multipart/form-data body (`useMultipart`). Otherwise they go in the URL
+   *  as `param_*` entries. In auto mode, `urlParamEntries` holds the entries
+   *  that were serialized for the budget check, for reuse in the URL. */
+  private getQueryParamsTransport(params: ConnBaseQueryParams): {
+    useMultipart: boolean;
+    urlParamEntries: [string, string][] | undefined;
+  } {
+    const queryParams = params.query_params;
+    if (queryParams === undefined || Object.keys(queryParams).length === 0) {
+      return { useMultipart: false, urlParamEntries: undefined };
+    }
+    if (params.use_multipart_params ?? this.params.use_multipart_params) {
+      return { useMultipart: true, urlParamEntries: undefined };
+    }
+    if (
+      params.use_multipart_params_auto ??
+      this.params.use_multipart_params_auto
+    ) {
+      // Serialize the params for the URL once, with an early return:
+      // a null result means they exceed the URL budget.
+      const entries = serializeQueryParamsForUrl(queryParams);
+      return entries === null
+        ? { useMultipart: true, urlParamEntries: undefined }
+        : { useMultipart: false, urlParamEntries: entries };
+    }
+    return { useMultipart: false, urlParamEntries: undefined };
+  }
+
   private async runExec(params: ConnBaseQueryParams): Promise<RunExecResult> {
     const query_id = getQueryId(params.query_id);
+    const { useMultipart, urlParamEntries } =
+      this.getQueryParamsTransport(params);
     const searchParams = toSearchParams({
       database: this.params.database,
       clickhouse_settings: params.clickhouse_settings,
-      query_params: params.query_params,
+      // When using multipart, query_params are sent in the multipart body
+      query_params: useMultipart ? undefined : params.query_params,
+      param_entries: urlParamEntries,
       session_id: params.session_id,
       role: params.role,
       query_id,
     });
+    let body: string = params.query;
+    let headers: Record<string, string> | undefined;
+    if (useMultipart && params.query_params !== undefined) {
+      const multipart = buildMultipartQueryBody(
+        params.query,
+        params.query_params,
+      );
+      body = multipart.body;
+      headers = withMultipartContentType(
+        this.defaultHeadersWithOverride(params),
+        multipart.content_type,
+      );
+    }
     const response = await this.request({
-      body: params.query,
+      body,
       params,
       searchParams,
+      headers,
     });
     return {
       stream: response.body,
@@ -384,4 +411,33 @@ interface RunExecResult {
   summary?: ClickHouseSummary;
   response_headers: ResponseHeaders;
   http_status_code: number;
+}
+
+// fetch() joins the values of headers whose names differ only in case, so a
+// custom `content-type` header is removed before the multipart one is set.
+function withMultipartContentType(
+  headers: Record<string, string>,
+  content_type: string,
+): Record<string, string> {
+  return {
+    ...withoutHeader(headers, "Content-Type"),
+    "Content-Type": content_type,
+  };
+}
+
+/** The multipart/form-data body that carries the statement in a `query` part
+ *  and each query parameter in a `param_<name>` part. */
+function buildMultipartQueryBody(
+  query: string,
+  query_params: Record<string, unknown>,
+): { body: string; content_type: string } {
+  const boundary = `----clickhouse-js-${crypto.randomUUID()}`;
+  const parts: Record<string, string> = { query };
+  for (const [key, value] of Object.entries(query_params)) {
+    parts[`param_${key}`] = formatQueryParams({ value });
+  }
+  return {
+    body: buildMultipartBody(parts, boundary),
+    content_type: `multipart/form-data; boundary=${boundary}`,
+  };
 }
