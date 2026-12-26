@@ -165,7 +165,9 @@ function dataTypeReader(node: Node): Reader<unknown> {
 
     // --- parameterized scalars ---
     case "FixedString":
-      return readFixedString(literalInt(requireArg(node, 0)));
+      return readFixedString(
+        literalInt(requireArg(node, 0), 1, MAX_FIXED_STRING_SIZE),
+      );
     case "DateTime":
     case "DateTime32":
       // An optional timezone argument is metadata; the value wire is the same.
@@ -173,20 +175,20 @@ function dataTypeReader(node: Node): Reader<unknown> {
     case "DateTime64":
       // DateTime64(P [, 'tz']); default precision 3 if somehow omitted.
       return readDateTime64(
-        node.arguments.length > 0 ? literalInt(node.arguments[0]!) : 3,
+        node.arguments.length > 0 ? literalInt(node.arguments[0]!, 0, 9) : 3,
       );
     case "Time64":
-      return readTime64(literalInt(requireArg(node, 0)));
+      return readTime64(literalInt(requireArg(node, 0), 0, 9));
     case "Decimal":
       return decimalReader(node);
     case "Decimal32":
-      return readDecimal32(literalInt(requireArg(node, 0)));
+      return readDecimal32(literalInt(requireArg(node, 0), 0, 9));
     case "Decimal64":
-      return readDecimal64(literalInt(requireArg(node, 0)));
+      return readDecimal64(literalInt(requireArg(node, 0), 0, 18));
     case "Decimal128":
-      return readDecimal128(literalInt(requireArg(node, 0)));
+      return readDecimal128(literalInt(requireArg(node, 0), 0, 38));
     case "Decimal256":
-      return readDecimal256(literalInt(requireArg(node, 0)));
+      return readDecimal256(literalInt(requireArg(node, 0), 0, 76));
     // A bare `Enum8`/`Enum16` (no explicit values — only reachable from a
     // hand-written type string) has no names to resolve, so the reader falls
     // back to the stringified underlying int.
@@ -259,8 +261,8 @@ function enumNameMap(node: Node): ReadonlyMap<number, string> {
 
 /** Folds `Decimal(P, S)` to the right width by precision P; scale S drives decoding. */
 function decimalReader(node: Node): Reader<unknown> {
-  const precision = literalInt(requireArg(node, 0));
-  const scale = literalInt(requireArg(node, 1));
+  const precision = literalInt(requireArg(node, 0), 1, 153);
+  const scale = literalInt(requireArg(node, 1), 0, precision);
   if (precision <= 9) return readDecimal32(scale);
   if (precision <= 18) return readDecimal64(scale);
   if (precision <= 38) return readDecimal128(scale);
@@ -317,12 +319,31 @@ function requireArg(node: Node, index: number): Node {
   return arg;
 }
 
-/** Reads an integer out of a `Literal` argument node (e.g. the N in FixedString(N)). */
-function literalInt(node: Node): number {
+/** Largest FixedString size the server accepts (0xFFFFFF). */
+const MAX_FIXED_STRING_SIZE = 16777215;
+
+/**
+ * Reads an integer out of a `Literal` argument node (e.g. the N in
+ * FixedString(N)) and checks that it is an unsigned integer in [min, max],
+ * the range the server accepts for that argument.
+ */
+function literalInt(node: Node, min: number, max: number): number {
   if (node.kind !== NodeKind.Literal) {
     throw new RowBinaryTypeError(
       `expected a literal argument, got a ${node.kind} node`,
     );
   }
-  return Number(node.value);
+  if (node.value_type !== "UInt64") {
+    throw new RowBinaryTypeError(
+      `expected an unsigned integer argument, got ${node.value_type} ${JSON.stringify(node.value)}`,
+    );
+  }
+  // Compare as BigInt: a UInt64 literal can be larger than Number.MAX_SAFE_INTEGER.
+  const value = BigInt(node.value);
+  if (value < BigInt(min) || value > BigInt(max)) {
+    throw new RowBinaryTypeError(
+      `argument ${node.value} is out of range, expected ${min} to ${max}`,
+    );
+  }
+  return Number(value);
 }
