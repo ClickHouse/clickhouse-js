@@ -18,22 +18,27 @@ To use a custom logger (e.g., to pipe to your observability stack), implement th
 
 ```ts
 import { ClickHouseLogLevel, createClient } from "@clickhouse/client";
-import type { Logger } from "@clickhouse/client";
+import type {
+  ErrorLogParams,
+  Logger,
+  LogParams,
+  WarnLogParams,
+} from "@clickhouse/client";
 
 class MyLogger implements Logger {
-  debug({ module, message, args }) {
+  debug({ module, message, args }: LogParams) {
     /* ... */
   }
-  info({ module, message, args }) {
+  info({ module, message, args }: LogParams) {
     /* ... */
   }
-  warn({ module, message, args, err }) {
+  warn({ module, message, args, err }: WarnLogParams) {
     /* ... */
   }
-  error({ module, message, args, err }) {
+  error({ module, message, args, err }: ErrorLogParams) {
     /* ... */
   }
-  trace({ module, message, args }) {
+  trace({ module, message, args }: LogParams) {
     /* ... */
   }
 }

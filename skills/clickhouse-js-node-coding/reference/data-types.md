@@ -100,13 +100,13 @@ const rs = await client.query({
 console.log(await rs.json());
 ```
 
-Outputs:
+Outputs (ClickHouse 25.8 and later):
 
 ```js
 [
   {
-    id: "1",
-    var: "42",
+    id: 1,
+    var: 42,
     dynamic: "foo",
     json: { foo: "x" },
     "variantType(var)": "Int64",
@@ -115,10 +115,10 @@ Outputs:
     "dynamicType(json.bar)": "None",
   },
   {
-    id: "2",
+    id: 2,
     var: "str",
-    dynamic: "144",
-    json: { bar: "10" },
+    dynamic: 144,
+    json: { bar: 10 },
     "variantType(var)": "String",
     "dynamicType(dynamic)": "Int64",
     "dynamicType(json.foo)": "None",

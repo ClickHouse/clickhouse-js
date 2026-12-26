@@ -2,7 +2,7 @@
 
 > **Applies to:** all versions. Response compression was enabled by default in `< 1.0.0` and **disabled by default since `>= 1.0.0`** — you must explicitly enable it. Request compression has always been opt-in.
 
-Both request and response compression are supported. Only **GZIP** is supported (via zlib).
+Both request and response compression are supported, with gzip, zstd or Brotli (`br`), via zlib. `true` selects gzip. To select another codec, pass an object, for example `{ codec: "zstd" }`. A string such as `"zstd"` throws an error. zstd needs Node.js 22.15.0 or later.
 
 ```js
 import { createClient } from "@clickhouse/client";

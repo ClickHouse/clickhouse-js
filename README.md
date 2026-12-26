@@ -33,15 +33,16 @@ Official JS client for [ClickHouse](https://clickhouse.com/), written purely in 
 
 The client has zero external dependencies and is optimized for maximum performance.
 
-The repository consists of four packages:
+The repository consists of five packages:
 
 - `@clickhouse/client` - a version of the client designed for Node.js platform only. It is built on top of [HTTP](https://nodejs.org/api/http.html)
   and [Stream](https://nodejs.org/api/stream.html) APIs; supports streaming for both selects and inserts.
 - `@clickhouse/client-web` - a version of the client built on top of [Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API)
   and [Web Streams](https://developer.mozilla.org/en-US/docs/Web/API/Streams_API) APIs; supports streaming for selects.
   Compatible with Chrome/Firefox browsers and Cloudflare workers.
-- `@clickhouse/client-common` - shared common types and the base framework for building a custom client implementation.
-- `@clickhouse/rowbinary` - a library for reading (and soon writing) ClickHouse RowBinary format.
+- `@clickhouse/client-common` - deprecated. The clients no longer use it. To build a client for another runtime or protocol, see [Building specialized clients](./ALTERNATIVE_CLIENTS.md).
+- `@clickhouse/datatype-parser` - a parser of ClickHouse data type strings, such as `Array(Nullable(UInt64))`.
+- `@clickhouse/rowbinary` - a library for reading and writing ClickHouse RowBinary format.
 
 The client works with both ClickHouse Cloud and self-hosted ClickHouse. You can [start a free Cloud trial](https://console.clickhouse.cloud/signUp?utm_medium=referral&utm_source=github&utm_campaign=readme&utm_content=clickhouse-js) or [install ClickHouse](https://clickhouse.com/docs/get-started/setup/install) locally.
 
@@ -149,7 +150,7 @@ Or ask your agent to install it for you:
 
 ## Usage examples
 
-We have a wide range of [examples](./examples), aiming to cover various scenarios of client usage. The overview is available in the [examples README](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/README.md#overview).
+We have a wide range of [examples](./examples), aiming to cover various scenarios of client usage. The overview is available in the [examples README](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/README.md#categories).
 
 ## Contact us
 
