@@ -42,3 +42,6 @@ Two narrow exceptions where a check **is** warranted:
 
 Otherwise, prefer letting the ClickHouse server reject bad bytes server-side over guarding client-side:
 it already validates, and duplicating that on the encode path costs throughput for no real safety.
+This does not cover the fixed-width writers (8-, 16- and 32-bit integers, `Date`, `Date32`,
+`DateTime`, `Time`): a `DataView` setter wraps an out-of-range number into a valid value of the
+type, so the server stores a different value with no error. Their JSDoc says so.

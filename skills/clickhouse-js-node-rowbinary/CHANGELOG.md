@@ -5,6 +5,15 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.2.2
+
+## Bug fixes
+
+- `parseTime` now throws a `RangeError` for a malformed string or a time outside ±999:59:59. Before, it returned a number that `writeTime` wrapped into a different `Time` (`parseTime("1193047:02:53")` was stored as `00:34:37`), or `NaN`, which was stored as `00:00:00`, and the insert succeeded. The JSDoc of `writeTime`, `writeDate`, `writeDate32`, `writeDateTime` and the 8-, 16- and 32-bit integer writers no longer says that the server rejects an out-of-range value: it wraps into a different valid value and the server stores it. ([#1285], [#1384])
+
+[#1285]: https://github.com/ClickHouse/clickhouse-js/issues/1285
+[#1384]: https://github.com/ClickHouse/clickhouse-js/pull/1384
+
 # 0.2.1
 
 ## Migration Notes

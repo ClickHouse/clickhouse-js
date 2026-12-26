@@ -2,6 +2,10 @@ import { Sink, reserve } from "./core.js";
 
 // --- Writers: the encode mirror of the readers in `integers.ts`. Each writeX is
 // the inverse of the matching readX.
+//
+// PRECONDITION for the 8-, 16- and 32-bit writers: an integer in the type's
+// range. Not range-checked (see AGENTS.md). An out-of-range value wraps modulo
+// 2^N (NaN writes 0) into a different valid value, which the server accepts.
 
 /** Write a `UInt8`: 1 byte (0 .. 255). Mirror of `readUInt8`. */
 export function writeUInt8(sink: Sink, value: number): void {
