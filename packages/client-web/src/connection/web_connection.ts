@@ -183,10 +183,17 @@ export class WebConnection implements Connection<ReadableStream> {
   async ping(params: ConnPingParams): Promise<ConnPingResult> {
     // ClickHouse /ping endpoint does not support CORS,
     // so we are using a simple SELECT as a workaround
+
+    // request() assigns `onabort` of the signal that it gets. Give it a signal of
+    // this ping only, so that it does not replace the handler of another operation
+    // that uses the same `abort_signal`.
+    const abortController = new AbortController();
+    const onAbort = () => abortController.abort();
+    params.abort_signal?.addEventListener("abort", onAbort);
     try {
       const response = await this.request({
         body: null,
-        params,
+        params: { ...params, abort_signal: abortController.signal },
         searchParams: toSearchParams({
           database: undefined,
           query: `SELECT 'ping'`,
@@ -209,6 +216,8 @@ export class WebConnection implements Connection<ReadableStream> {
         };
       }
       throw error; // should never happen
+    } finally {
+      params.abort_signal?.removeEventListener("abort", onAbort);
     }
   }
 

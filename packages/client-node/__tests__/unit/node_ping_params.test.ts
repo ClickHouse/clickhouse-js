@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Http from "http";
 import type { AddressInfo } from "net";
 import type { ClickHouseClient } from "@clickhouse/client";
-import { createClient } from "@clickhouse/client";
+import { ClickHouseLogLevel, createClient } from "@clickhouse/client";
 
 describe("[Node.js] ping per-call params", () => {
   let server: Http.Server;
@@ -78,6 +78,27 @@ describe("[Node.js] ping per-call params", () => {
     expect(url.pathname).toBe("/ping");
     expect(headers["x-instance"]).toBe("foo");
     expect(headers["x-per-call"]).toBe("bar");
+  });
+
+  it("fails with a per-call access token when the client uses custom certificates", async () => {
+    const tlsClient = createClient({
+      url: "https://127.0.0.1:1",
+      username: "client_user",
+      password: "client_pw",
+      tls: { ca_cert: Buffer.from("ca_cert") },
+      log: { level: ClickHouseLogLevel.OFF },
+    });
+    const result = await tlsClient.ping({
+      select: true,
+      auth: { access_token: "ping_token" },
+    });
+    expect(result).toEqual({
+      success: false,
+      error: expect.objectContaining({
+        message: expect.stringContaining("JWT auth is not supported"),
+      }),
+    });
+    await tlsClient.close();
   });
 });
 

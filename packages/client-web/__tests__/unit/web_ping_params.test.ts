@@ -84,4 +84,40 @@ describe("[Web] ping per-call params", () => {
     });
     await client.close();
   });
+
+  it("does not replace the abort handler of a query with the same signal", async () => {
+    const aborted: string[] = [];
+    const hangingFetch: typeof fetch = (input, init) =>
+      new Promise((_resolve, reject) => {
+        const isPing = new URL(String(input)).searchParams.has("query");
+        init?.signal?.addEventListener("abort", () => {
+          aborted.push(isPing ? "ping" : "query");
+          reject(new Error("aborted"));
+        });
+      });
+    const client = createSimpleWebTestClient({
+      url: "http://localhost:8123",
+      request_timeout: 1_000,
+      fetch: hangingFetch,
+    });
+    const controller = new AbortController();
+    const query = client
+      .query({ query: "SELECT 1", abort_signal: controller.signal })
+      .catch((err: Error) => err.message);
+    const pings = [1, 2].map(() =>
+      client.ping({ select: true, abort_signal: controller.signal }),
+    );
+    controller.abort();
+    expect(await query).toContain("The user aborted a request");
+    for (const result of await Promise.all(pings)) {
+      expect(result).toEqual({
+        success: false,
+        error: expect.objectContaining({
+          message: expect.stringContaining("The user aborted a request"),
+        }),
+      });
+    }
+    expect(aborted.sort()).toEqual(["ping", "ping", "query"]);
+    await client.close();
+  });
 });
