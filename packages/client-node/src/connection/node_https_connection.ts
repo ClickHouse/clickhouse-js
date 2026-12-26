@@ -22,7 +22,7 @@ export class NodeHttpsConnection extends NodeBaseConnection {
   }
 
   protected override buildRequestHeaders(
-    params?: ConnBaseQueryParams,
+    params?: Pick<ConnBaseQueryParams, "auth" | "http_headers">,
   ): Http.OutgoingHttpHeaders {
     if (this.params.tls !== undefined) {
       if (this.params.auth.type === "JWT") {
