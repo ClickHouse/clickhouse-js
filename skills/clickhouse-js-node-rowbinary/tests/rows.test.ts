@@ -211,3 +211,16 @@ describe("multiple rows from one buffer", () => {
     });
   });
 });
+
+describe("readRows() over a whole response cut inside a row", () => {
+  it("returns the rows before the cut and leaves pos short of the end", async () => {
+    // 50 UInt64 rows of 8 bytes; cut 3 bytes into row 11, as a proxy that
+    // ends the response early would.
+    const full = await query("SELECT number FROM numbers(50) FORMAT RowBinary");
+    const s = new Cursor(full.subarray(0, 83));
+    const rows = readRows(readUInt64)(s);
+    expect(rows).toHaveLength(10);
+    expect(s.pos).toBe(80);
+    expect(s.pos).not.toBe(s.buf.length);
+  });
+});
