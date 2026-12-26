@@ -5,13 +5,7 @@ import type {
 } from "@clickhouse/client-common";
 import { randomUUID } from "@test/utils/guid";
 import { createTableWithFields } from "../fixtures/table_with_fields";
-import {
-  createTestClient,
-  getRandomInt,
-  TestEnv,
-  isOnEnv,
-  isDateTime64FromJSONNumberBroken,
-} from "../utils";
+import { createTestClient, getRandomInt, TestEnv, isOnEnv } from "../utils";
 
 describe("data types", () => {
   let client: ClickHouseClient;
@@ -223,12 +217,7 @@ describe("data types", () => {
     });
   });
 
-  it("should work with custom JSON handling (BigInt and Date)", async ({
-    skip,
-  }) => {
-    if (await isDateTime64FromJSONNumberBroken(client)) {
-      skip("server clamps epoch-ms JSON numbers in DateTime64(3)");
-    }
+  it("should work with custom JSON handling (BigInt and Date)", async () => {
     const TEST_BIGINT = BigInt(25000000000000000);
     const TEST_DATE = new Date("2023-12-06T10:54:48.123Z");
     const values = [
@@ -240,7 +229,9 @@ describe("data types", () => {
 
     const valueSerializer = (value: unknown): unknown => {
       if (value instanceof Date) {
-        return value.getTime();
+        // Quoted Unix seconds preserve milliseconds across the 26.8
+        // change in how ClickHouse reads bare JSON numbers.
+        return (value.getTime() / 1000).toFixed(3);
       }
       if (typeof value === "bigint") {
         return value.toString();
