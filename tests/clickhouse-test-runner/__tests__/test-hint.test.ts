@@ -26,6 +26,12 @@ describe("parseTestHint", () => {
     ).toEqual([62]);
   });
 
+  it("ignores a hint in a block comment that is not closed", () => {
+    expect(
+      parseTestHint("SELECT 1; /* { serverError 62 }").serverErrors,
+    ).toEqual([]);
+  });
+
   it("ignores an error hint in a leading comment, but not an echo hint", () => {
     const h = parseTestHint("-- { serverError 62 }\n-- { echo }\nSELECT 1;");
     expect(h.serverErrors).toEqual([]);

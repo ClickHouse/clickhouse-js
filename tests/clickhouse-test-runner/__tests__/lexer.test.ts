@@ -36,6 +36,12 @@ describe("lex", () => {
     ]);
   });
 
+  it("reads a long text of unknown characters in one pass", () => {
+    const text = "\u044f".repeat(200_000) + ";";
+    const last = lex(text).at(-1);
+    expect(last).toEqual({ type: "Semicolon", begin: 200_000, end: 200_001 });
+  });
+
   it("starts at the given offset", () => {
     expect(tokens("it's; b", 4)).toEqual([
       ["Semicolon", ";"],

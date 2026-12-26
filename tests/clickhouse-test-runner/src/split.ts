@@ -126,7 +126,7 @@ function statementEnd(text: string, tokens: Token[], first: number): number {
     if (t.type === "Semicolon" && depth <= 0) return t.begin;
     depth += depthChange(t);
     const word = bareWord(text, t);
-    if (isSignificant(t) && t.type !== "OpeningRoundBracket") keyword ??= word;
+    if (isSignificant(t)) keyword ??= word;
     if (depth > 0) continue;
     if (word === "SELECT") inSelectList = true;
     else if (word === "FROM") inSelectList = false;

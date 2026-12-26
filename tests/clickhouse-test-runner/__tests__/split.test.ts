@@ -298,6 +298,29 @@ describe("splitStatements", () => {
     }
   });
 
+  it("takes only the top-level FORMAT clause of an INSERT as inline data", () => {
+    for (const first of [
+      "SELECT * FROM t FORMAT TSV;",
+      "INSERT INTO t SELECT format f FROM s;",
+      "INSERT INTO t SELECT * FROM (SELECT * FROM s ORDER BY format x);",
+    ]) {
+      expect(sqls(first + "\nSELECT 2;")).toEqual([first, "SELECT 2;"]);
+    }
+    const insert = "INSERT INTO t FORMAT /* c */ TSV\n1;2";
+    expect(sqls(insert + "\n\nSELECT 2;")).toEqual([insert, "SELECT 2;"]);
+  });
+
+  it("consumes all semicolons after a statement", () => {
+    expect(sqls("SELECT 1;; ;\nSELECT 2;")).toEqual(["SELECT 1;", "SELECT 2;"]);
+  });
+
+  it("starts the next statement inside a block comment that goes over the line", () => {
+    expect(sqls("SELECT 1; /* a\n b */ SELECT 2;")).toEqual([
+      "SELECT 1;",
+      "b */ SELECT 2;",
+    ]);
+  });
+
   it("does not treat ORDER BY format ASCENDING or DESCENDING as FORMAT inline data", () => {
     expect(
       sqls(

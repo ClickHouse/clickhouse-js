@@ -13,7 +13,6 @@ import {
   depthChange,
   leadingKeyword,
   significantTokens,
-  stripComments,
 } from "../lexer.js";
 import { appendLog } from "../log.js";
 import type { Statement } from "../split.js";
@@ -281,6 +280,8 @@ function escapeRegExp(s: string): string {
 function unquoteIdentifier(text: string): string {
   const q = text.charAt(0);
   const body = text.slice(1, -1);
+  // Unicode quotes have no escapes.
+  if (q === "“") return body;
   return body
     .split(q + q)
     .join(q)
@@ -319,8 +320,7 @@ export function parseUseDatabase(
  * (string values without quotes).
  */
 export function parseSetAssignments(sql: string): Record<string, string> {
-  const text = stripComments(sql);
-  const tokens = significantTokens(text).slice(1);
+  const tokens = significantTokens(sql).slice(1);
   if (tokens.at(-1)?.type === "Semicolon") tokens.pop();
   const out: Record<string, string> = {};
   let depth = 0;
@@ -333,9 +333,11 @@ export function parseSetAssignments(sql: string): Record<string, string> {
     start = i + 1;
     const eq = part.findIndex((p) => p.type === "Equals");
     if (eq < 1 || eq === part.length - 1) return;
-    const name = text.slice(part[0]!.begin, part[eq - 1]!.end);
-    const value = text.slice(part[eq + 1]!.begin, part.at(-1)!.end);
-    out[name] = /^'.*'$/s.test(value) ? value.slice(1, -1) : value;
+    const name = sql.slice(part[0]!.begin, part[eq - 1]!.end);
+    const first = part[eq + 1]!;
+    const value = sql.slice(first.begin, part.at(-1)!.end);
+    const quoted = first === part.at(-1) && first.type === "StringLiteral";
+    out[name] = quoted ? value.slice(1, -1) : value;
   });
   return out;
 }

@@ -95,7 +95,8 @@ The server version and the upstream tests are pinned together in [`clickhouse-ve
 4. Run the known failures (`KNOWN_FAILURES=all`), with each backend. Enable the tests that pass now.
 5. Fix the names of allowlisted tests that the run reports as not in the checkout (upstream renamed or removed them).
 6. You can also try the new tests of the release (see "Grow the allowlist" in the README).
-7. Change `clickhouse-version`, run `fetch-upstream.sh`, and commit the `src/error-codes.ts` that it generates.
+7. Compare `upstream/Lexer.cpp` of the installed `@clickhouse/lexer` with `src/Parsers/Lexer.cpp` of the new tag. When the rules are different, change `@clickhouse/lexer` in `package.json` to the version that fits the new tag.
+8. Change `clickhouse-version`, run `fetch-upstream.sh`, and commit the `src/error-codes.ts` that it generates.
 
 ## Keep the documents in sync
 

@@ -2,37 +2,76 @@
 // `@clickhouse/lexer` is `src/Parsers/Lexer.cpp` compiled to WebAssembly, so the
 // shim reads strings, comments, numbers and identifiers as the server does.
 
-import { loadLexer, TOKEN_NAMES, tokenizeSync } from "@clickhouse/lexer";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { TOKEN_NAMES } from "@clickhouse/lexer";
 
-await loadLexer();
+// The C functions of `upstream/clickhouse_lexer.h` in the package.
+// `tokenizeSync` of the package stops at the first error token, but
+// clickhouse-client goes on after it, and inline data has many of them.
+const wasm = new WebAssembly.Instance(
+  new WebAssembly.Module(
+    readFileSync(
+      createRequire(import.meta.url).resolve("@clickhouse/lexer/lexer.wasm"),
+    ),
+  ),
+).exports as unknown as {
+  memory: WebAssembly.Memory;
+  __heap_base: WebAssembly.Global<"i32">;
+  clickhouse_lexer_size: WebAssembly.Global<"i32">;
+  clickhouse_lexer_create(
+    lexer: number,
+    begin: number,
+    end: number,
+    maxQuerySize: number,
+  ): void;
+  clickhouse_lexer_next_token(
+    lexer: number,
+    outBegin: number,
+    outEnd: number,
+  ): number;
+  clickhouse_lexer_token_is_end(type: number): number;
+};
 
 export interface Token {
   /** The name of the token type in `src/Parsers/Lexer.h`, such as `BareWord`. */
   type: string;
-  /** The offsets of the token in the string (the package gives UTF-8 offsets). */
+  /** The offsets of the token in the string. */
   begin: number;
   end: number;
 }
 
 /**
- * The tokens of `text` from the offset `from` to the end. Whitespace and
- * comments are tokens too. The package stops after an error token;
- * clickhouse-client goes on, so the loop starts again behind the error.
+ * The tokens of `text` from the offset `from` to the end. Whitespace, comments
+ * and errors are tokens too, so the tokens cover all of the text.
  */
 export function lex(text: string, from = 0): Token[] {
+  const bytes = Buffer.from(text.slice(from));
+  // The buffers must start at `__heap_base`: the stack of the module is below.
+  const lexer = wasm.__heap_base.value;
+  const textBegin = lexer + wasm.clickhouse_lexer_size.value;
+  const textEnd = textBegin + bytes.length;
+  const outBegin = textEnd;
+  const outEnd = outBegin + 4;
+  const missing = outEnd + 4 - wasm.memory.buffer.byteLength;
+  if (missing > 0) wasm.memory.grow(Math.ceil(missing / 65536));
+  const memory = Buffer.from(wasm.memory.buffer);
+  memory.set(bytes, textBegin);
+
   const out: Token[] = [];
-  let pos = from;
-  while (pos < text.length) {
-    const rest = text.slice(pos);
-    const bytes = Buffer.from(rest);
-    for (const t of tokenizeSync(rest)) {
-      const begin = pos;
-      // Not `t.text`: the package drops a byte order mark from it.
-      pos += bytes.toString("utf8", t.begin, t.end).length;
-      out.push({ type: TOKEN_NAMES[t.type]!, begin, end: pos });
-    }
+  let begin = from;
+  let byteBegin = textBegin;
+  wasm.clickhouse_lexer_create(lexer, textBegin, textEnd, 0);
+  for (;;) {
+    const type = wasm.clickhouse_lexer_next_token(lexer, outBegin, outEnd);
+    if (wasm.clickhouse_lexer_token_is_end(type)) return out;
+    const byteEnd = memory.readUInt32LE(outEnd);
+    // The lexer counts UTF-8 bytes, a token has offsets in the string.
+    const end = begin + memory.toString("utf8", byteBegin, byteEnd).length;
+    out.push({ type: TOKEN_NAMES[type]!, begin, end });
+    begin = end;
+    byteBegin = byteEnd;
   }
-  return out;
 }
 
 export function isSignificant(t: Token): boolean {
@@ -61,13 +100,6 @@ export function depthChange(t: Token): number {
     default:
       return 0;
   }
-}
-
-/** `text` with each comment replaced by a space. */
-export function stripComments(text: string): string {
-  return lex(text)
-    .map((t) => (t.type === "Comment" ? " " : text.slice(t.begin, t.end)))
-    .join("");
 }
 
 /**
