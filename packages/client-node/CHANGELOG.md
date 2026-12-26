@@ -2,6 +2,8 @@
 
 ## Bug fixes
 
+- `ping({ select: true })` now honors per-call credentials, HTTP headers, session ID, roles, and ClickHouse settings. (Node.js only) Requests to `/ping` also honor per-call HTTP headers. ([#1438])
+
 - A query parameter name with a `$`, for example `{x$y:Int32}`, now works when the client sends the query parameters in a multipart request body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters). Before, the client failed with `Invalid multipart part name` before it sent the request. ClickHouse accepts `$` in parameter names, and the same query already worked with the parameters in the URL. ([#1413], [#1415])
 - (Node.js only) A `query()` that sends its `query_params` as a multipart body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters) now always sends the multipart `Content-Type`. Before, when custom `http_headers` set `Content-Type` in two letter cases, for example `Content-Type` in the client config and `content-type` in the request, Node.js sent the custom value, and the query failed with `SYNTAX_ERROR` (62). ([#1414], [#1417])
 
@@ -9,6 +11,7 @@
 [#1414]: https://github.com/ClickHouse/clickhouse-js/issues/1414
 [#1415]: https://github.com/ClickHouse/clickhouse-js/pull/1415
 [#1417]: https://github.com/ClickHouse/clickhouse-js/pull/1417
+[#1438]: https://github.com/ClickHouse/clickhouse-js/pull/1438
 
 # 1.26.0
 
