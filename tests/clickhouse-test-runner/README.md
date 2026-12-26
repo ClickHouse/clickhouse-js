@@ -341,6 +341,11 @@ behaviors that `tests/clickhouse-test` uses are implemented; the `shim` groups
 of the allowlists list the known gaps. The statement splitter and the test
 hints are ported from the harness of clickhouse-connect.
 
+The shim reads SQL with [`@clickhouse/lexer`](https://github.com/ClickHouse/clickhouse-lexer),
+the lexer of the server compiled to WebAssembly ([`src/lexer.ts`](src/lexer.ts)).
+Do not write rules for strings, comments, numbers or identifiers here. The lexer
+gives tokens, not grammar: what a `FORMAT` token means is a rule of the shim.
+
 - **Port.** `--port` is the native TCP port of `clickhouse-client`.
   `clickhouse-test` passes `--port=$CLICKHOUSE_PORT_TCP`, so that port is
   mapped to `CLICKHOUSE_PORT_HTTP` (default `8123`; `9440` maps to

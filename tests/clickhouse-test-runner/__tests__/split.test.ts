@@ -102,6 +102,220 @@ describe("splitStatements", () => {
       "SELECT 1;",
     ]);
   });
+
+  it("does not split at a ; in Unicode string or identifier quotes", () => {
+    expect(sqls("SELECT ‘;’ AS s;\nSELECT 2;")).toEqual([
+      "SELECT ‘;’ AS s;",
+      "SELECT 2;",
+    ]);
+    expect(sqls("SELECT ‘it's; ok’ AS s; SELECT 2;")).toEqual([
+      "SELECT ‘it's; ok’ AS s;",
+      "SELECT 2;",
+    ]);
+    expect(sqls("SELECT “a;b” FROM t; SELECT 2;")).toEqual([
+      "SELECT “a;b” FROM t;",
+      "SELECT 2;",
+    ]);
+  });
+
+  it("reads $ inside a bare identifier as part of it, not as a heredoc", () => {
+    expect(sqls("SELECT 1 AS cost$usd$, '$usd$' AS label;\nSELECT 2;")).toEqual(
+      ["SELECT 1 AS cost$usd$, '$usd$' AS label;", "SELECT 2;"],
+    );
+  });
+
+  it("treats a heredoc after a number as data, not part of an identifier", () => {
+    const st = splitStatements(
+      "SELECT 1$$a;b$$; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(st.map((s) => s.sql)).toEqual(["SELECT 1$$a;b$$;", "SELECT 17;"]);
+    expect(st[0]?.hint.serverErrors).toEqual([62]);
+  });
+
+  it("consumes decimal and exponent parts before checking for a heredoc", () => {
+    for (const number of [
+      "1.e3",
+      "1.5e-3",
+      "1_000",
+      "0x1f",
+      "0x1.8p1",
+      "0x123p12",
+      "0b1010_0101",
+    ]) {
+      const sql = `SELECT ${number}$$a;b$$; -- { serverError 62 }\nSELECT 17;`;
+      const st = splitStatements(sql);
+      expect(st.map((s) => s.sql)).toEqual([
+        `SELECT ${number}$$a;b$$;`,
+        "SELECT 17;",
+      ]);
+      expect(st[0]?.hint.serverErrors).toEqual([62]);
+    }
+  });
+
+  it("keeps a digit-leading bare word whole when looking for FORMAT", () => {
+    const sql =
+      "CREATE TEMPORARY TABLE review_rows (s String);\n" +
+      "INSERT INTO review_rows SELECT s FROM input('s String') AS 1select FORMAT TSV\n" +
+      "one\n\nSELECT 19;\nSELECT arraySort(groupArray(s)) FROM review_rows;";
+    expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+      "CREATE TEMPORARY TABLE review_rows (s String);",
+      "INSERT INTO review_rows SELECT s FROM input('s String') AS 1select FORMAT TSV\none",
+      "SELECT 19;",
+      "SELECT arraySort(groupArray(s)) FROM review_rows;",
+    ]);
+  });
+
+  it("treats an incomplete exponent as part of the number before a heredoc", () => {
+    for (const number of ["1e", "1e+", "1.e-", "1E", "0x1p"]) {
+      const sql = `SELECT ${number}$$a;b$$; -- { serverError 62 }\nSELECT 17;`;
+      const st = splitStatements(sql);
+      expect(st.map((s) => s.sql)).toEqual([
+        `SELECT ${number}$$a;b$$;`,
+        "SELECT 17;",
+      ]);
+      expect(st[0]?.hint.serverErrors).toEqual([62]);
+    }
+  });
+
+  it("keeps a dollar field after a tuple index out of the heredoc scan", () => {
+    const sql =
+      "CREATE TEMPORARY TABLE r (s String);\n" +
+      "INSERT INTO r SELECT tuple(CAST(tuple(s) AS Tuple(`cost$usd$` String))).1.cost$usd$ FROM input('s String') FORMAT TSV\n" +
+      "$usd$\n\nSELECT 19;\nSELECT arraySort(groupArray(s)) FROM r;";
+    expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+      "CREATE TEMPORARY TABLE r (s String);",
+      "INSERT INTO r SELECT tuple(CAST(tuple(s) AS Tuple(`cost$usd$` String))).1.cost$usd$ FROM input('s String') FORMAT TSV\n$usd$",
+      "SELECT 19;",
+      "SELECT arraySort(groupArray(s)) FROM r;",
+    ]);
+  });
+
+  it("keeps a dollar field after a tuple index that follows a name ending in a dollar or a closing quote", () => {
+    for (const prefix of ["t.a$.1", "t.“a”.1", "'x'.1"]) {
+      const sql =
+        `INSERT INTO r SELECT ${prefix}.cost$usd$ FROM input('s String') FORMAT TSV\n` +
+        "$usd$\n\nSELECT 19;";
+      expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+        `INSERT INTO r SELECT ${prefix}.cost$usd$ FROM input('s String') FORMAT TSV\n$usd$`,
+        "SELECT 19;",
+      ]);
+    }
+  });
+
+  it("reads a tuple index after a space, a line break or a comment", () => {
+    for (const gap of [" ", "\n  ", "/* c */"]) {
+      const insert =
+        `INSERT INTO r SELECT t${gap}.1.cost$usd$ FROM input('s String') FORMAT TSV\n` +
+        "$usd$";
+      expect(sqls(insert + "\n\nSELECT 19;")).toEqual([insert, "SELECT 19;"]);
+    }
+  });
+
+  it("keeps a dollar-prefixed identifier whole when it does not open a heredoc", () => {
+    const sql =
+      "CREATE TEMPORARY TABLE r (s String);\n" +
+      "INSERT INTO r SELECT s FROM input('s String') AS $1cost$usd$ FORMAT TSV\n" +
+      "$usd$\n\nSELECT 19;\nSELECT arraySort(groupArray(s)) FROM r;";
+    expect(splitStatements(sql).map((s) => s.sql)).toEqual([
+      "CREATE TEMPORARY TABLE r (s String);",
+      "INSERT INTO r SELECT s FROM input('s String') AS $1cost$usd$ FORMAT TSV\n$usd$",
+      "SELECT 19;",
+      "SELECT arraySort(groupArray(s)) FROM r;",
+    ]);
+    expect(
+      splitStatements(
+        "SELECT 9 AS $1cost$usd$, '$usd$' AS s FORMAT JSONEachRow;\nSELECT 1;",
+      ).map((s) => s.sql),
+    ).toEqual([
+      "SELECT 9 AS $1cost$usd$, '$usd$' AS s FORMAT JSONEachRow;",
+      "SELECT 1;",
+    ]);
+  });
+
+  it("reads a binary fraction and exponent as one number before a heredoc", () => {
+    const st = splitStatements(
+      "SELECT 0b1.e2$$a;b$$; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(st.map((s) => s.sql)).toEqual([
+      "SELECT 0b1.e2$$a;b$$;",
+      "SELECT 17;",
+    ]);
+    expect(st[0]?.hint.serverErrors).toEqual([62]);
+  });
+
+  it("reads hints after Unicode quotes and dollar identifiers", () => {
+    const [st] = splitStatements(
+      "SELECT ‘it's; fine’ + 1; -- { serverError ILLEGAL_TYPE_OF_ARGUMENT }\nSELECT 17;",
+    );
+    expect(st?.sql).toBe("SELECT ‘it's; fine’ + 1;");
+    expect(st?.hint.serverErrors).toEqual([43]);
+    const [dollar] = splitStatements(
+      "SELECT select$x$ FROM t WHERE s = '$x$'; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(dollar?.sql).toBe("SELECT select$x$ FROM t WHERE s = '$x$';");
+    expect(dollar?.hint.serverErrors).toEqual([62]);
+    const [afterNumber] = splitStatements(
+      "SELECT 1 AS cost$usd$, '$usd$' AS label; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(afterNumber?.sql).toBe("SELECT 1 AS cost$usd$, '$usd$' AS label;");
+    expect(afterNumber?.hint.serverErrors).toEqual([62]);
+    const [afterPunct] = splitStatements(
+      "SELECT x=cost$usd$, '$usd$' AS label; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(afterPunct?.hint.serverErrors).toEqual([62]);
+    const [, second] = splitStatements(
+      "SELECT 1; -- { serverError SYNTAX_ERROR }\nSELECT 17;",
+    );
+    expect(second?.sql).toBe("SELECT 17;");
+  });
+
+  it("skips adjacent heredocs before reading the trailing hint", () => {
+    const [st] = splitStatements(
+      "SELECT $$a b$$$$-- { serverError 43 }$$; -- { serverError 62 }\nSELECT 17;",
+    );
+    expect(st?.sql).toBe("SELECT $$a b$$$$-- { serverError 43 }$$;");
+    expect(st?.hint.serverErrors).toEqual([62]);
+  });
+
+  it("keeps FORMAT inline data after a Unicode string or a dollar alias", () => {
+    for (const select of [
+      "SELECT ‘(’ FROM input('s String')",
+      "SELECT s FROM input('s String') AS select$x$",
+    ]) {
+      const insert = `INSERT INTO FUNCTION null('s String') ${select} FORMAT TSV\nx;y`;
+      expect(sqls(insert + "\n\nSELECT 17;")).toEqual([insert, "SELECT 17;"]);
+    }
+  });
+
+  it("reads the statements after inline data with an open quote", () => {
+    for (const row of ["it's", 'a "b', "`", "/* x", "$x$"]) {
+      const insert = `INSERT INTO t FORMAT TSV\n${row}`;
+      expect(sqls(insert + "\n\nSELECT '$x$';\nSELECT 2;")).toEqual([
+        insert,
+        "SELECT '$x$';",
+        "SELECT 2;",
+      ]);
+    }
+  });
+
+  it("does not treat ORDER BY format ASCENDING or DESCENDING as FORMAT inline data", () => {
+    expect(
+      sqls(
+        "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format DESCENDING;\nSELECT 2;",
+      ),
+    ).toEqual([
+      "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format DESCENDING;",
+      "SELECT 2;",
+    ]);
+    expect(
+      sqls(
+        "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format ASCENDING;\nSELECT 2;",
+      ),
+    ).toEqual([
+      "INSERT INTO FUNCTION null('n UInt8') SELECT * FROM (SELECT 7 AS format) ORDER BY format ASCENDING;",
+      "SELECT 2;",
+    ]);
+  });
 });
 
 describe("hints and echo of statements", () => {

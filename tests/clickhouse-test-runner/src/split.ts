@@ -3,17 +3,11 @@
 // Ported from the harness of clickhouse-connect (clickhouse_test_runner/split.py).
 
 import {
-  hasSignificantToken,
-  heredocEnd,
-  isWordChar,
-  leadingKeyword,
-  skipBlockComment,
-  skipLineComment,
-  skipQuoted,
-  skipWhitespace,
-  skipWhitespaceAndComments,
-  startsLineComment,
-  wordEnd,
+  bareWord,
+  depthChange,
+  isSignificant,
+  lex,
+  type Token,
 } from "./lexer.js";
 import { parseTestHint, type TestHint } from "./test-hint.js";
 
@@ -93,7 +87,7 @@ const CLAUSE_KEYWORDS = new Set(
   (
     "FROM WHERE PREWHERE AS AND OR NOT IN IS LIKE ILIKE BETWEEN GROUP ORDER LIMIT OFFSET " +
     "HAVING QUALIFY WINDOW UNION EXCEPT INTERSECT JOIN INNER LEFT RIGHT FULL CROSS ARRAY " +
-    "ON USING SETTINGS INTO ASC DESC NULLS COLLATE WITH THEN ELSE END WHEN OVER GLOBAL " +
+    "ON USING SETTINGS INTO ASC DESC ASCENDING DESCENDING NULLS COLLATE WITH THEN ELSE END WHEN OVER GLOBAL " +
     "DIV MOD REGEXP FINAL SAMPLE FILL TIES BY"
   ).split(" "),
 );
@@ -102,136 +96,50 @@ export function isClauseKeyword(word: string): boolean {
   return CLAUSE_KEYWORDS.has(word.toUpperCase());
 }
 
-/** The words of `sql` outside quotes, heredocs, comments and parentheses. */
-function topLevelWords(sql: string): string[] {
-  const words: string[] = [];
+/**
+ * The offset of the inline data when the FORMAT keyword at `tokens[i]` starts
+ * the inline data of an INSERT statement, else -1. The Values format is
+ * excluded: its data ends at `;`, as a query does.
+ */
+function insertDataStart(text: string, tokens: Token[], i: number): number {
+  let j = i + 1;
+  while (j < tokens.length && !isSignificant(tokens[j]!)) j++;
+  const name = tokens[j];
+  const word = bareWord(text, name);
+  if (name === undefined || word === "" || word === "VALUES") return -1;
+  return CLAUSE_KEYWORDS.has(word) ? -1 : name.end;
+}
+
+/**
+ * The end of the statement that starts at `tokens[first]`: the offset of its
+ * `;`, of the empty line that ends its inline data, or of the end of the text.
+ */
+function statementEnd(text: string, tokens: Token[], first: number): number {
   let depth = 0;
-  let i = 0;
-  const n = sql.length;
-  while (i < n) {
-    const c = sql.charAt(i);
-    if (c === "'" || c === '"' || c === "`") {
-      i = skipQuoted(sql, i);
-    } else if (startsLineComment(sql, i)) {
-      i = skipLineComment(sql, i);
-    } else if (sql.startsWith("/*", i)) {
-      i = skipBlockComment(sql, i);
-    } else if (c === "$") {
-      const end = heredocEnd(sql, i);
-      i = end > 0 ? end : i + 1;
-    } else if (c === "(" || c === "[") {
-      depth++;
-      i++;
-    } else if (c === ")" || c === "]") {
-      depth--;
-      i++;
-    } else if (isWordChar(c)) {
-      const j = wordEnd(sql, i);
-      if (depth === 0) words.push(sql.slice(i, j));
-      i = j;
-    } else {
-      i++;
-    }
-  }
-  return words;
-}
-
-/**
- * Whether a FORMAT that follows `head` can be the FORMAT clause of an INSERT:
- * `head` has no top-level SELECT, or a top-level FROM follows its last
- * top-level SELECT.
- */
-function formatAfterSelectFrom(head: string): boolean {
-  let afterSelect = false;
-  let sawFrom = false;
-  for (const w of topLevelWords(head)) {
-    const u = w.toUpperCase();
-    if (u === "SELECT") {
-      afterSelect = true;
-      sawFrom = false;
-    } else if (u === "FROM") {
-      sawFrom = true;
-    }
-  }
-  return !afterSelect || sawFrom;
-}
-
-/**
- * The offset of the inline data when the FORMAT keyword that ends at
- * `formatEnd` starts the inline data of an INSERT statement that begins at
- * `start`, else -1. The Values format is excluded: its data ends at `;`, as a
- * query does.
- */
-function insertDataStart(
-  text: string,
-  start: number,
-  formatEnd: number,
-): number {
-  if (leadingKeyword(text.slice(start, formatEnd)) !== "INSERT") return -1;
-  let i = formatEnd;
-  const n = text.length;
-  if (i >= n || !" \t\n\r".includes(text.charAt(i))) return -1;
-  while (i < n && " \t\n\r".includes(text.charAt(i))) i++;
-  const j = wordEnd(text, i);
-  const word = text.slice(i, j).toUpperCase();
-  if (j === i || word === "VALUES" || CLAUSE_KEYWORDS.has(word)) return -1;
+  let keyword: string | undefined;
   // After a SELECT, the FORMAT clause comes at the end of the SELECT, so after
   // its top-level FROM: `INSERT INTO t SELECT * FROM input('x UInt8') FORMAT
   // TSV`. Before that FROM, `format` is in the select list.
-  if (!formatAfterSelectFrom(text.slice(start, formatEnd - "FORMAT".length))) {
-    return -1;
-  }
-  return j;
-}
-
-/** The offset of the `;` that ends the statement at `start`, or the end. */
-function scanStatementEnd(text: string, start: number): number {
-  let parens = 0;
-  let i = start;
-  const n = text.length;
-  while (i < n) {
-    const c = text.charAt(i);
-    if (c === "'" || c === '"' || c === "`") {
-      i = skipQuoted(text, i);
-    } else if (
-      (c === "-" && text.startsWith("--", i)) ||
-      (c === "/" && text.startsWith("//", i)) ||
-      (c === "#" && (text.startsWith("#!", i) || text.startsWith("# ", i)))
-    ) {
-      i = skipLineComment(text, i);
-    } else if (c === "/" && text.startsWith("/*", i)) {
-      i = skipBlockComment(text, i);
-    } else if (c === "$") {
-      const end = heredocEnd(text, i);
-      i = end > 0 ? end : i + 1;
-    } else if (c === "(" || c === "[") {
-      parens++;
-      i++;
-    } else if (c === ")" || c === "]") {
-      parens--;
-      i++;
-    } else if (c === ";" && parens <= 0) {
-      return i;
-    } else if (isWordChar(c)) {
-      const j = wordEnd(text, i);
-      if (
-        parens <= 0 &&
-        j - i === 6 &&
-        text.slice(i, j).toUpperCase() === "FORMAT"
-      ) {
-        const dataStart = insertDataStart(text, start, j);
-        if (dataStart >= 0) {
-          // The inline data ends at an empty line.
-          const k = text.indexOf("\n\n", dataStart);
-          return k >= 0 ? k : n;
-        }
+  let inSelectList = false;
+  for (let i = first; i < tokens.length; i++) {
+    const t = tokens[i]!;
+    if (t.type === "Semicolon" && depth <= 0) return t.begin;
+    depth += depthChange(t);
+    const word = bareWord(text, t);
+    if (isSignificant(t) && t.type !== "OpeningRoundBracket") keyword ??= word;
+    if (depth > 0) continue;
+    if (word === "SELECT") inSelectList = true;
+    else if (word === "FROM") inSelectList = false;
+    else if (word === "FORMAT" && keyword === "INSERT" && !inSelectList) {
+      const dataStart = insertDataStart(text, tokens, i);
+      if (dataStart >= 0) {
+        // The inline data ends at an empty line.
+        const k = text.indexOf("\n\n", dataStart);
+        return k >= 0 ? k : text.length;
       }
-      i = j;
-    } else {
-      i++;
     }
   }
-  return n;
+  return text.length;
 }
 
 function trimEndSpace(s: string): string {
@@ -251,39 +159,56 @@ function trimEndSpace(s: string): string {
  */
 export function splitStatements(text: string): Statement[] {
   const out: Statement[] = [];
-  let pos = testTagsLength(text);
-  let echo = false;
   const n = text.length;
+  let echo = false;
+  let tokens = lex(text, testTagsLength(text));
+  let i = 0;
   for (;;) {
-    pos = skipWhitespace(text, pos);
-    if (pos >= n || !hasSignificantToken(text, pos)) return out;
-    const begin = pos;
-    const sqlEnd = scanStatementEnd(text, pos);
+    while (tokens[i]?.type === "Whitespace") i++;
+    if (nextSignificant(tokens, i) === tokens.length) return out;
+    const first = i;
+    const begin = tokens[first]!.begin;
+    const end = statementEnd(text, tokens, first);
     // Consume the semicolons after the statement.
-    pos = sqlEnd;
-    while (pos < n && text.charAt(pos) === ";") {
-      pos++;
-      const nxt = skipWhitespaceAndComments(text, pos);
-      if (nxt < n && text.charAt(nxt) === ";") pos = nxt;
+    let pos = end;
+    if (text.charAt(end) === ";") {
+      while (tokens[i]!.begin < end) i++;
+      while (tokens[i]?.type === "Semicolon") {
+        pos = tokens[i]!.end;
+        i = nextSignificant(tokens, i + 1);
+      }
     }
     // Add the same-line trailing comment when the next statement starts after
     // the end of this line.
     let newline = text.indexOf("\n", pos);
     if (newline < 0) newline = n;
-    if (newline <= skipWhitespaceAndComments(text, pos)) pos = newline;
+    if (newline <= (tokens[i]?.begin ?? n)) pos = newline;
     const sql =
-      sqlEnd < n && text.charAt(sqlEnd) === ";"
-        ? text.slice(begin, sqlEnd + 1)
-        : trimEndSpace(text.slice(begin, sqlEnd));
+      text.charAt(end) === ";"
+        ? text.slice(begin, end + 1)
+        : trimEndSpace(text.slice(begin, end));
     // The last statement has no `;`: clickhouse-client echoes all the rest of
     // the text, with its trailing newlines.
     const full =
-      sqlEnd === n ? text.slice(begin) : trimEndSpace(text.slice(begin, pos));
+      end === n ? text.slice(begin) : trimEndSpace(text.slice(begin, pos));
     const hint = parseTestHint(full);
     if (hint.echo !== null) echo = hint.echo;
     out.push({ sql, full, hint, echo });
-    // A statement always moves the position forward; guard against a scan
-    // that stops at its own start.
-    if (pos <= begin) pos = begin + 1;
+    i = first;
+    while (i < tokens.length && tokens[i]!.end <= pos) i++;
+    // Inline data is not SQL, so an open quote in it can hide the statements
+    // after it, and a block comment can go on after the line. When a token
+    // covers the start of the next statement, read the tokens again from there.
+    const t = tokens[i];
+    if (t && t.begin < pos && t.type !== "Whitespace") {
+      tokens = lex(text, pos);
+      i = 0;
+    }
   }
+}
+
+/** The index of the first significant token from `i` on, or the length. */
+function nextSignificant(tokens: Token[], i: number): number {
+  while (i < tokens.length && !isSignificant(tokens[i]!)) i++;
+  return i;
 }

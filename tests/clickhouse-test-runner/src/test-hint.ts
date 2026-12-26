@@ -10,14 +10,7 @@
 // clickhouse-connect (clickhouse_test_runner/hint.py).
 
 import { ERROR_CODES } from "./error-codes.js";
-import {
-  heredocEnd,
-  isSpace,
-  skipBlockComment,
-  skipLineComment,
-  skipQuoted,
-  startsLineComment,
-} from "./lexer.js";
+import { isSignificant, lex } from "./lexer.js";
 
 export interface TestHint {
   /** Codes of `serverError` (or `error`). */
@@ -66,29 +59,12 @@ export function hintLabel(h: TestHint): string {
   return "clientError " + codes(h.clientErrors);
 }
 
-function tokenize(body: string): string[] {
-  const out: string[] = [];
-  let i = 0;
-  const n = body.length;
-  while (i < n) {
-    const c = body.charAt(i);
-    if (isSpace(c)) {
-      i++;
-    } else if (c === ",") {
-      out.push(",");
-      i++;
-    } else {
-      let j = i;
-      while (j < n && !isSpace(body.charAt(j)) && body.charAt(j) !== ",") j++;
-      out.push(body.slice(i, j));
-      i = j;
-    }
-  }
-  return out;
+function hintWords(body: string): string[] {
+  return body.match(/,|[^\s,]+/g) ?? [];
 }
 
 function parseHintBody(h: TestHint, body: string, leading: boolean): void {
-  const tokens = tokenize(body);
+  const tokens = hintWords(body);
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i]!;
     if (tok === "echo" || tok === "echoOn") {
@@ -133,49 +109,15 @@ function parseHintBody(h: TestHint, body: string, leading: boolean): void {
   }
 }
 
-/** The characters that can start a comment, a quoted text or a heredoc. */
-const INTERESTING = /[-#/'"`$]/g;
-
 /** Parse the test hints in the comments of a statement (its `full` text). */
 export function parseTestHint(full: string): TestHint {
   const h = emptyHint();
   let leading = true;
-  let i = 0;
-  const n = full.length;
-  while (i < n) {
-    const c = full.charAt(i);
-    if (isSpace(c)) {
-      i++;
-      continue;
-    }
-    let end: number;
-    if (startsLineComment(full, i)) {
-      end = skipLineComment(full, i);
-    } else if (full.startsWith("/*", i)) {
-      end = skipBlockComment(full, i);
-    } else if (c === "'" || c === '"' || c === "`") {
-      leading = false;
-      i = skipQuoted(full, i);
-      continue;
-    } else if (c === "$") {
-      leading = false;
-      const e = heredocEnd(full, i);
-      i = e > 0 ? e : i + 1;
-      continue;
-    } else {
-      leading = false;
-      INTERESTING.lastIndex = i + 1;
-      const m = INTERESTING.exec(full);
-      i = m ? m.index : n;
-      continue;
-    }
-    const comment = full.slice(i, end);
-    const open = comment.indexOf("{");
-    if (open >= 0) {
-      const close = comment.indexOf("}", open);
-      if (close >= 0) parseHintBody(h, comment.slice(open + 1, close), leading);
-    }
-    i = end;
+  for (const t of lex(full)) {
+    if (isSignificant(t)) leading = false;
+    if (t.type !== "Comment") continue;
+    const body = /\{([^}]*)\}/.exec(full.slice(t.begin, t.end));
+    if (body) parseHintBody(h, body[1]!, leading);
   }
   return h;
 }

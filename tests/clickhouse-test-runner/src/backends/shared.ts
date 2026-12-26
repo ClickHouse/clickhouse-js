@@ -9,11 +9,11 @@ import {
 } from "@clickhouse/client";
 import { resolveHttpPort, type ParsedArgs } from "../args.js";
 import {
+  bareWord,
+  depthChange,
   leadingKeyword,
-  skipQuoted,
-  skipWhitespaceAndComments,
+  significantTokens,
   stripComments,
-  wordEnd,
 } from "../lexer.js";
 import { appendLog } from "../log.js";
 import type { Statement } from "../split.js";
@@ -295,26 +295,23 @@ export function parseUseDatabase(
   sql: string,
   params: Record<string, string>,
 ): string | null {
-  const text = stripComments(sql);
-  let i = skipWhitespaceAndComments(text, 0);
-  i = wordEnd(text, i);
-  let rest = text.slice(i).trim();
-  if (rest.endsWith(";")) rest = rest.slice(0, -1).trim();
-  const m = /^DATABASE\s+(.*)$/is.exec(rest);
-  if (m) rest = m[1]!;
-  if (rest.length === 0) return null;
-  if (rest.charAt(0) === "`" || rest.charAt(0) === '"') {
-    if (skipQuoted(rest, 0) !== rest.length) return null;
-    return unquoteIdentifier(rest);
+  const tokens = significantTokens(sql).slice(1);
+  if (tokens.at(-1)?.type === "Semicolon") tokens.pop();
+  if (tokens.length > 1 && bareWord(sql, tokens[0]) === "DATABASE") {
+    tokens.shift();
   }
-  if (rest.charAt(0) === "{") {
-    const inner = rest.replace(/^\{|\}$/g, "");
-    const colon = inner.indexOf(":");
-    if (colon < 0) return null;
-    return params[inner.slice(0, colon).trim()] ?? null;
+  const first = tokens[0];
+  if (first === undefined) return null;
+  const textOf = (t: { begin: number; end: number }): string =>
+    sql.slice(t.begin, t.end);
+  if (first.type === "OpeningCurlyBrace") {
+    return params[tokens[1] ? textOf(tokens[1]) : ""] ?? null;
   }
-  if (wordEnd(rest, 0) !== rest.length) return null;
-  return rest;
+  if (tokens.length > 1) return null;
+  if (first.type === "QuotedIdentifier") {
+    return unquoteIdentifier(textOf(first));
+  }
+  return bareWord(sql, first) === "" ? null : textOf(first);
 }
 
 /**
@@ -323,36 +320,22 @@ export function parseUseDatabase(
  */
 export function parseSetAssignments(sql: string): Record<string, string> {
   const text = stripComments(sql);
-  const i = wordEnd(text, skipWhitespaceAndComments(text, 0));
-  let body = text.slice(i).trim();
-  if (body.endsWith(";")) body = body.slice(0, -1);
+  const tokens = significantTokens(text).slice(1);
+  if (tokens.at(-1)?.type === "Semicolon") tokens.pop();
   const out: Record<string, string> = {};
-  const add = (part: string): void => {
-    const eq = part.indexOf("=");
-    if (eq < 0) return;
-    let value = part.slice(eq + 1).trim();
-    if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-      value = value.slice(1, -1);
-    }
-    out[part.slice(0, eq).trim()] = value;
-  };
   let depth = 0;
   let start = 0;
-  let j = 0;
-  while (j < body.length) {
-    const c = body.charAt(j);
-    if (c === "'" || c === '"' || c === "`") {
-      j = skipQuoted(body, j);
-      continue;
-    }
-    if (c === "(" || c === "[") depth++;
-    else if (c === ")" || c === "]") depth--;
-    else if (c === "," && depth === 0) {
-      add(body.slice(start, j));
-      start = j + 1;
-    }
-    j++;
-  }
-  add(body.slice(start));
+  tokens.forEach((t, i) => {
+    depth += depthChange(t);
+    const last = i === tokens.length - 1;
+    if (!last && !(t.type === "Comma" && depth === 0)) return;
+    const part = tokens.slice(start, last ? i + 1 : i);
+    start = i + 1;
+    const eq = part.findIndex((p) => p.type === "Equals");
+    if (eq < 1 || eq === part.length - 1) return;
+    const name = text.slice(part[0]!.begin, part[eq - 1]!.end);
+    const value = text.slice(part[eq + 1]!.begin, part.at(-1)!.end);
+    out[name] = /^'.*'$/s.test(value) ? value.slice(1, -1) : value;
+  });
   return out;
 }
