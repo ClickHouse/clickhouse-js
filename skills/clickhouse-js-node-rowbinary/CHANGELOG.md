@@ -5,6 +5,14 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.3.0
+
+## New features
+
+- `readDynamic` now reads named Geo types such as `Point` and `MultiPoint`, and the underlying value of `SimpleAggregateFunction(f, T)` in a `Dynamic` column (Node.js only). ([#1426])
+
+[#1426]: https://github.com/ClickHouse/clickhouse-js/pull/1426
+
 # 0.2.1
 
 ## Migration Notes
