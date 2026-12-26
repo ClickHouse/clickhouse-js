@@ -215,11 +215,13 @@ Execute the following command to add the required `/etc/hosts` entry:
 sudo -- sh -c "echo 127.0.0.1 server.clickhouseconnect.test >> /etc/hosts"
 ```
 
-After that, you should be able to run the examples (from `examples/node`):
+After that, you should be able to run the examples (from `examples/node`). Run
+the TLS examples with the example runner: it starts them in the `examples`
+folder, where their certificate paths are valid.
 
 ```bash
-npx tsx security/basic_tls.ts
-npx tsx security/mutual_tls.ts
+npm run run-examples -- security/basic_tls.ts
+npm run run-examples -- security/mutual_tls.ts
 npx tsx schema-and-deployments/create_table_on_premise_cluster.ts
 ```
 

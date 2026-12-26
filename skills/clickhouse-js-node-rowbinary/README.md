@@ -82,7 +82,7 @@ npx skills add ClickHouse/clickhouse-js/skills/clickhouse-js-node-rowbinary
 
 ## Using it with the ClickHouse JS client
 
-This library only **decodes** the bytes — it doesn't open connections. Pair it
+This library only **decodes** and **encodes** the bytes — it doesn't open connections. Pair it
 with the official client to fetch a `RowBinary` response and feed the byte chunks
 into `streamRowBatches(chunks, readRow)`.
 
@@ -222,8 +222,8 @@ captured here with a live, server-verified test:
   `Array(Tuple(...))` with no wire of its own.
 - **`AggregateFunction(...)`** — opaque, unframed state: not decodable or even
   skippable; finalize server-side instead.
-- **`FixedString`** preserves trailing NUL padding; **`Enum`** decodes to the
-  underlying int (the name map is metadata); **`BFloat16`** is the top 16 bits of
+- **`FixedString`** preserves trailing NUL padding; **`Enum`** decodes to its
+  name (`readInt8`/`readInt16` give the underlying int); **`BFloat16`** is the top 16 bits of
   a `Float32`.
 
 This is also where a raw model is most likely to go wrong. In a clean-room test

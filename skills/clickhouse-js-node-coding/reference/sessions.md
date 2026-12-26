@@ -114,6 +114,7 @@ const rs1 = await client.query({
   query: "SELECT toInt64(42)",
   format: "JSONEachRow",
 });
+console.log(await rs1.json()); // read the result before the next call
 // → 64-bit integers come back as numbers in this query
 
 await client.command({
@@ -125,6 +126,7 @@ const rs2 = await client.query({
   query: "SELECT toInt64(144)",
   format: "JSONEachRow",
 });
+console.log(await rs2.json());
 // → 64-bit integers come back as strings again
 
 await client.close();

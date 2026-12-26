@@ -85,7 +85,7 @@ Other ClickHouse versions may work too; however, this is best-effort support and
 
 We aim to cover various scenarios of client usage with the [examples](https://github.com/ClickHouse/clickhouse-js/blob/main/examples) in the client repository.
 
-The overview is available in the [examples README](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/README.md#overview).
+The overview is available in the [examples README](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/README.md#categories).
 
 If something is unclear or missing from the examples or from the following documentation, feel free to [contact us](/integrations/language-clients/js/index#contact-us).
 
@@ -126,17 +126,24 @@ When creating a client instance, the following connection settings can be adjust
 | **url**?: string                                                         | A ClickHouse instance URL.                                                          | `http://localhost:8123` | [URL configuration docs](/integrations/language-clients/js/index#url-configuration)                                        |
 | **pathname**?: string                                                    | An optional pathname to add to the ClickHouse URL after it is parsed by the client. | `''`                    | [Proxy with a pathname docs](/integrations/language-clients/js/index#proxy-with-a-pathname)                                |
 | **request_timeout**?: number                                             | The request timeout in milliseconds.                                                | `30_000`                | -                                                                                          |
-| **compression**?: `{ **response**?: boolean; **request**?: boolean }`    | Enable compression.                                                                 | -                       | [Compression docs](/integrations/language-clients/js/index#compression)                                                    |
+| **compression**?: `{ **response**?: boolean \| { codec }; **request**?: boolean \| { codec, level \| quality } }` | Enable compression. `true` selects gzip, and an object selects the codec.          | -                       | [Compression docs](/integrations/language-clients/js/index#compression)                                                    |
 | **username**?: string                                                    | The name of the user on whose behalf requests are made.                             | `default`               | -                                                                                          |
 | **password**?: string                                                    | The user password.                                                                  | `''`                    | -                                                                                          |
+| **access_token**?: string                                                | A JWT access token for ClickHouse Cloud. Do not set `username` or `password` with it, also not in the URL: `createClient` then throws an error. With the `tls` option, each request of the Node.js client fails with an error. | -                       | -                                                                                          |
 | **application**?: string                                                 | The name of the application using the Node.js client.                               | `clickhouse-js`         | -                                                                                          |
 | **database**?: string                                                    | The database name to use.                                                           | `default`               | -                                                                                          |
 | **clickhouse_settings**?: ClickHouseSettings                             | ClickHouse settings to apply to all requests.                                       | `{}`                    | -                                                                                          |
-| **log**?: `{ **LoggerClass**?: Logger, **level**?: ClickHouseLogLevel }` | Internal client logs configuration.                                                 | -                       | [Logging docs](/integrations/language-clients/js/index#logging-nodejs-only)                                                |
+| **log**?: `{ **LoggerClass**?: new () => Logger, **level**?: ClickHouseLogLevel }` | Internal client logs configuration. `LoggerClass` takes a class, not an instance.  | -                       | [Logging docs](/integrations/language-clients/js/index#logging-nodejs-only)                                                |
 | **session_id**?: string                                                  | Optional ClickHouse Session ID to send with every request.                          | -                       | -                                                                                          |
 | **keep_alive**?: `{ **enabled**?: boolean }`                             | Enabled by default in both Node.js and Web versions.                                | -                       | -                                                                                          |
 | **http_headers**?: `Record<string, string>`                              | Additional HTTP headers for outgoing ClickHouse requests.                           | -                       | [Reverse proxy with authentication docs](/integrations/language-clients/js/index#reverse-proxy-with-authentication)        |
 | **role**?: string \|  string[]                                          | ClickHouse role names to attach to the outgoing requests.                         | -                       | [Using roles with the HTTP interface](/concepts/features/interfaces/http#setting-role-with-query-parameters) |
+| **json**?: `{ **parse**?: (input: string) => any, **stringify**?: (input: any) => string }` | Custom functions that parse the JSON of the results and serialize the values of inserts. A function that you do not set stays the default. | `JSON.parse`, `JSON.stringify` | -                                                                                          |
+| **tracer**?: ClickHouseTracer                                            | A tracer for the client operations. An OpenTelemetry tracer works as it is. Without a tracer, the client makes no spans. | -                       | [Tracing guide](https://github.com/ClickHouse/clickhouse-js/blob/main/docs/howto/tracing.md) |
+| **dangerously_log_query_text**?: boolean                                 | Add the SQL text to the tracing spans and, on Node.js, to the error logs of failed requests. The SQL text can contain sensitive data. | `false`                 | -                                                                                          |
+| **use_multipart_params**?: boolean                                       | When `true` and the query has `query_params`, `query()` sends the SQL and the `query_params` in a multipart request body, not in the URL. | `false`                 | [Queries with parameters](/integrations/language-clients/js/index#queries-with-parameters) |
+| **use_multipart_params_auto**?: boolean                                  | When `true`, `query()` sends a multipart request body only when the URL-encoded `query_params` are longer than 4096 characters. | `false`                 | [Queries with parameters](/integrations/language-clients/js/index#queries-with-parameters) |
+| **fetch**?: typeof fetch                                                 | (Web only) A custom `fetch` function, for example a wrapper that changes the `fetch` options. | the global `fetch`      | -                                                                                          |
 
 #### Node.js-specific configuration parameters {#nodejs-specific-configuration-parameters}
 
@@ -144,9 +151,13 @@ When creating a client instance, the following connection settings can be adjust
 |----------------------------------------------------------------------------|-------------------------------------------------------------|---------------|------------------------------------------------------------------------------------------------------|
 | **max_open_connections**?: number                                          | A maximum number of connected sockets to allow per host.    | `10`          | -                                                                                                    |
 | **tls**?: `{ **ca_cert**: Buffer, **cert**?: Buffer, **key**?: Buffer }`   | Configure TLS certificates. Needs an `https://` URL.        | -             | [TLS docs](/integrations/language-clients/js/index#tls-certificates-nodejs-only)                                                     |
-| **keep_alive**?: `{ **enabled**?: boolean, **idle_socket_ttl**?: number }` | -                                                           | -             | [Keep Alive docs](/integrations/language-clients/js/index#keep-alive-configuration-nodejs-only)                                      |
+| **keep_alive**?: `{ **enabled**?: boolean, **idle_socket_ttl**?: number, **eagerly_destroy_stale_sockets**?: boolean }` | With `eagerly_destroy_stale_sockets: true`, the client closes the sockets that have been idle for `idle_socket_ttl` or longer before each request. | `eagerly_destroy_stale_sockets`: `false` | [Keep Alive docs](/integrations/language-clients/js/index#keep-alive-configuration-nodejs-only)                                      |
 | **http_agent**?: http.Agent \| https.Agent <br/><Badge color="green" icon="flask">Experimental</Badge>       | Custom HTTP agent for the client.                           | -             | [HTTP agent docs](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only)                           |
 | **set_basic_auth_header**?: boolean <br/><Badge color="green" icon="flask">Experimental</Badge>              | Set the `Authorization` header with basic auth credentials. | `true`        | [this setting usage in the HTTP agent docs](/integrations/language-clients/js/index#custom-httphttps-agent-experimental-nodejs-only) |
+| **capture_enhanced_stack_trace**?: boolean <br/><Badge color="green" icon="flask">Experimental</Badge>       | Keep the stack trace of the client method call in the errors. Try it when an error has a cut or unclear stack trace. Each call can be slower. | `false`       | -                                                                                                    |
+| **max_response_headers_size**?: number                                     | The maximum size of the response headers in bytes, for example for long queries with `send_progress_in_http_headers`. Without it, the Node.js limit applies (16 KiB by default). | -             | -                                                                                                    |
+
+The options of a single request (`query`, `insert`, `command`, `exec`, `ping`) are in the [types of the client](https://github.com/ClickHouse/clickhouse-js/blob/main/packages/client-common/src/client.ts).
 
 ### URL configuration {#url-configuration}
 
@@ -203,7 +214,7 @@ createClient({
 
 #### Connection overview {#connection-overview}
 
-The client implements a connection via HTTP or HTTPS protocol. RowBinary support is on track, see the [related issue](https://github.com/ClickHouse/clickhouse-js/issues/216).
+The client implements a connection via HTTP or HTTPS protocol. The client methods do not decode the RowBinary format (see the [related issue](https://github.com/ClickHouse/clickhouse-js/issues/216)). On Node.js, read it with `exec()` and [`@clickhouse/rowbinary`](https://github.com/ClickHouse/clickhouse-js/tree/main/skills/clickhouse-js-node-rowbinary#using-it-with-the-clickhouse-js-client).
 
 The following example demonstrates how to set up a connection against ClickHouse Cloud. It assumes `url` (including
 protocol and port) and `password` values are specified via environment variables, and `default` user is used.
@@ -226,7 +237,7 @@ The client repository contains multiple examples that use environment variables,
 
 To avoid the overhead of establishing a connection on every request, the client creates a pool of connections to ClickHouse to reuse, utilizing a Keep-Alive mechanism. By default, Keep-Alive is enabled, and the size of connection pool is set to `10`, but you can change it with `max_open_connections` [configuration option](/integrations/language-clients/js/index#configuration).
 
-There is no guarantee the same connection in a pool will be used for subsequent queries unless the user sets `max_open_connections: 1`. This is rarely needed but may be required for cases where users are using temporary tables.
+There is no guarantee the same connection in a pool will be used for subsequent queries. ClickHouse keeps a temporary table in the session, not on the connection, so `max_open_connections: 1` alone does not keep it. To use a temporary table in more than one request, set the same `session_id` for these requests, as in [this example](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/coding/session_id_and_temporary_tables.ts).
 
 See also: [Keep-Alive configuration](/integrations/language-clients/js/index#keep-alive-configuration-nodejs-only).
 
@@ -311,7 +322,7 @@ Alternatively, if it's too large to fit into memory at once, you can call the `s
 
 For `JSONEachRow` and `JSONStringsEachRow`, `stream()` and `json()` detect an in-band `{"exception": "..."}` error row. This can occur when `http_write_exception_in_output_format` is enabled. Recognized messages produce a `ClickHouseError` with the server code and message. Other messages also cause the result to fail. ClickHouse writes a space after the colon in an error envelope and omits it in data rows. This lets the client preserve a real column named `exception` and still detect a later server error. Compact JSON row formats do not have this distinction. With those formats, set `http_write_exception_in_output_format: false` to avoid this ambiguity. ClickHouse 25.11 and later then use tagged error blocks.
 
-Please refer to the list of the [supported data formats](/integrations/language-clients/js/index#supported-data-formats) to determine what the best format is for streaming in your case. For example, if you want to stream JSON objects, you could choose [JSONEachRow](/reference/formats/JSON/JSONEachRow), and each row will be parsed as a JS object, or, perhaps, a more compact [JSONCompactColumns](/reference/formats/JSON/JSONCompactColumns) format that will result in each row being a compact array of values. See also: [streaming files](/integrations/language-clients/js/index#streaming-files-nodejs-only).
+Please refer to the list of the [supported data formats](/integrations/language-clients/js/index#supported-data-formats) to determine what the best format is for streaming in your case. For example, if you want to stream JSON objects, you could choose [JSONEachRow](/reference/formats/JSON/JSONEachRow), and each row will be parsed as a JS object, or, perhaps, a more compact [JSONCompactEachRow](/reference/formats/JSON/JSONCompactEachRow) format that will result in each row being a compact array of values. See also: [streaming files](/integrations/language-clients/js/index#streaming-files-nodejs-only).
 
 <Warning>
 If the `ResultSet` or its stream isn't fully consumed, it will be destroyed after the `request_timeout` period of inactivity.
@@ -355,7 +366,7 @@ const resultSet = await client.query({
   query: 'SELECT * FROM my_table',
   format: 'JSONEachRow',
 })
-const dataset = await resultSet.json() // or `row.text` to avoid parsing JSON
+const dataset = await resultSet.json() // or `resultSet.text()` to avoid parsing JSON
 ```
 
 **Example:** (Node.js only) Streaming query result in `JSONEachRow` format using the classic `on('data')` approach. This is interchangeable with the `for await const` syntax. [Source code](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/performance/select_streaming_json_each_row.ts).
@@ -481,6 +492,8 @@ interface InsertParams<T> extends BaseQueryParams {
   // A dataset to insert.
   values: ReadonlyArray<T> | Stream.Readable
   // Format of the dataset to insert.
+  // The default is JSONCompactEachRow: each row is an array of values.
+  // To insert objects, set a format such as JSONEachRow.
   format?: DataFormat
   // Allows to specify which columns the data will be inserted into.
   // - An array such as `['a', 'b']` will generate: `INSERT INTO table (a, b) FORMAT DataFormat`
@@ -589,6 +602,8 @@ interface InsertParams<T> extends BaseQueryParams {
   // A dataset to insert.
   values: ReadonlyArray<T>
   // Format of the dataset to insert.
+  // The default is JSONCompactEachRow: each row is an array of values.
+  // To insert objects, set a format such as JSONEachRow.
   format?: DataFormat
   // Allows to specify which columns the data will be inserted into.
   // - An array such as `['a', 'b']` will generate: `INSERT INTO table (a, b) FORMAT DataFormat`
@@ -713,7 +728,7 @@ export interface QueryResult {
 
 ### Ping {#ping}
 
-The `ping` method provided to check the connectivity status returns `true` if the server can be reached.
+The `ping` method checks the connectivity status. It returns an object with `success: true` if the server can be reached. Check `result.success`: the result of a failed ping is an object too, so `if (await client.ping())` always passes.
 
 If the server is unreachable, the underlying error is included in the result as well.
 
@@ -751,7 +766,7 @@ Ping might be a useful tool to check if the server is available when the applica
 Note that by default, Node.js version uses the `/ping` endpoint, while the Web version uses a simple `SELECT 1` query to achieve a similar result, as the `/ping` endpoint doesn't support CORS.
 
 **Example:** (Node.js/Web) A simple ping to the ClickHouse server instance. NB: for the Web version, captured errors will be different.
-[Source code](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/ping.ts).
+[Source code](https://github.com/ClickHouse/clickhouse-js/blob/main/examples/node/coding/ping_existing_host.ts).
 
 ```ts
 const result = await client.ping();
@@ -843,7 +858,7 @@ The entire list of ClickHouse input and output formats is available
 ## Supported ClickHouse data types {#supported-clickhouse-data-types}
 
 <Note>
-The related JS type is relevant for any `JSON*` formats except the ones that represent everything as a string (e.g. `JSONStringEachRow`)
+The related JS type is relevant for any `JSON*` formats except the ones that represent everything as a string (e.g. `JSONStringsEachRow`)
 </Note>
 
 | Type                   | Status          | JS type                    |
@@ -858,7 +873,7 @@ The related JS type is relevant for any `JSON*` formats except the ones that rep
 | String                 | ✔️              | string                     |
 | FixedString            | ✔️              | string                     |
 | UUID                   | ✔️              | string                     |
-| Date32/64              | ✔️              | string                     |
+| Date/Date32            | ✔️              | string                     |
 | DateTime32/64          | ✔️ ❗- see below | string                     |
 | Enum                   | ✔️              | string                     |
 | LowCardinality         | ✔️              | string                     |
@@ -866,7 +881,7 @@ The related JS type is relevant for any `JSON*` formats except the ones that rep
 | (new) JSON             | ✔️              | object                     |
 | Variant(T1, T2...)     | ✔️              | T (depends on the variant) |
 | Dynamic                | ✔️              | T (depends on the variant) |
-| Nested                 | ✔️              | T[]                        |
+| Nested                 | ✔️ ❗- see below | T[] for each field         |
 | Tuple(T1, T2, ...)     | ✔️              | [T1, T2, ...]              |
 | Tuple(n1 T1, n2 T2...) | ✔️              | \{ n1: T1; n2: T2; ...}    |
 | Nullable(T)            | ✔️              | JS type for T or null      |
@@ -878,6 +893,8 @@ The related JS type is relevant for any `JSON*` formats except the ones that rep
 | MultiPolygon           | ✔️              | Array&lt;Polygon\>         |
 | Map(K, V)              | ✔️              | Record&lt;K, V\>           |
 | Time/Time64            | ✔️              | string                     |
+
+By default (`flatten_nested = 1`), a `Nested` column `n` with the fields `id` and `name` is two array columns, `n.id` and `n.name`. Read and insert it with these keys. An insert of `n: [{ id: 1, name: 'a' }]` stores empty arrays, with no error.
 
 The entire list of supported ClickHouse formats is available
 [here](/reference/data-types/index).
@@ -1004,6 +1021,7 @@ Or a setting can be configured on a request-level:
 
 ```ts
 client.query({
+  query: 'SELECT 1',
   clickhouse_settings: {}
 })
 ```
@@ -1055,7 +1073,7 @@ Check https://clickhouse.com/docs/interfaces/cli#cli-queries-with-parameters-syn
 
 NB: request compression is currently not available in the Web version. Response compression works as normal. Node.js version supports both.
 
-Data applications operating with large datasets over the wire can benefit from enabling compression. Currently, only `GZIP` is supported using [zlib](https://nodejs.org/api/zlib.html).
+Data applications operating with large datasets over the wire can benefit from enabling compression. The client supports gzip, zstd and Brotli (`br`), using [zlib](https://nodejs.org/api/zlib.html). `true` selects gzip. To select another codec, pass an object, for example `{ codec: 'zstd' }`. With the Node.js client, a string such as `'zstd'` makes `createClient` throw an error. zstd works only on Node.js (22.15.0 or later).
 
 ```typescript
 createClient({
@@ -1433,7 +1451,7 @@ With certificates _and_ a custom _HTTPS_ Agent, it is likely necessary to disabl
 
 ## Known limitations (Node.js/web) {#known-limitations-nodejsweb}
 
-- There are no data mappers for the result sets, so only language primitives are used. Certain data type mappers are planned with [RowBinary format support](https://github.com/ClickHouse/clickhouse-js/issues/216).
+- There are no data mappers for the result sets, so only language primitives are used. On Node.js, you can read the RowBinary format with `exec()` and [`@clickhouse/rowbinary`](https://github.com/ClickHouse/clickhouse-js/tree/main/skills/clickhouse-js-node-rowbinary#using-it-with-the-clickhouse-js-client).
 - There are some [Decimal* and Date\* / DateTime\* data types caveats](/integrations/language-clients/js/index#datedate32-types-caveats).
 - In formats such as `JSONEachRow`, Int64+ values default to numbers since ClickHouse 25.8 (strings before 25.8); `JSONStringsEachRow` and other `*Strings*` formats return strings. Values outside JavaScript’s safe integer range may lose precision. See the [Integral types](/integrations/language-clients/js/index#integral-types-int64-int128-int256-uint64-uint128-uint256) section for more details.
 
@@ -1447,7 +1465,7 @@ With certificates _and_ a custom _HTTPS_ Agent, it is likely necessary to disabl
 
 - To reduce application memory consumption, consider using streams for large inserts (e.g. from files) and selects when applicable. For event listeners and similar use cases, [async inserts](/concepts/features/operations/insert/asyncinserts) could be another good option, allowing to minimize, or even completely avoid batching on the client side. Async insert examples are available in the [client repository](https://github.com/ClickHouse/clickhouse-js/tree/main/examples/node), with `async_insert_` as the file name prefix.
 - The client doesn't enable request or response compression by default. However, when selecting or inserting large datasets, you could consider enabling it via `ClickHouseClientConfigOptions.compression` (either for just `request` or `response`, or both).
-- Compression has significant performance penalty. Enabling it for `request` or `response` will negatively impact the speed of selects or inserts, respectively, but will reduce the amount of network traffic transferred by the application.
+- Compression has significant performance penalty. Enabling it for `request` or `response` will negatively impact the speed of inserts or selects, respectively, but will reduce the amount of network traffic transferred by the application.
 
 ## Contact us {#contact-us}
 

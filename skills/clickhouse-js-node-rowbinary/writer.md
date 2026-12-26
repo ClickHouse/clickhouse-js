@@ -21,8 +21,9 @@ On top of the shared principles in [SKILL.md](SKILL.md), the write path has its 
 
 - **Reserve before you write.** Every fixed-width write goes through `reserve()`,
   which bounds-checks against the fixed-length buffer and throws the `BufferFull`
-  sentinel when the chunk is full — your cue to flush what's written and continue
-  into a fresh buffer. Exact signature, return value, and throw contract are in
+  sentinel when the chunk is full — your cue to set `sink.pos` back to the start
+  of the row, flush what's written, and write the row again into a fresh buffer
+  (`writeRows` does this for you). Exact signature, return value, and throw contract are in
   `src/writers/core.ts`.
 
 - **Coalesce `reserve()` across a run of adjacent fixed-width columns.** Their
