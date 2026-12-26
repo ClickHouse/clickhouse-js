@@ -300,7 +300,7 @@ describe("splitStatements", () => {
 
   it("does not read the script again for each inline data", () => {
     const insert = "INSERT INTO t FORMAT TSV\nit's\n\n";
-    expect(sqls(insert.repeat(3000) + "SELECT 1;")).toHaveLength(3001);
+    expect(sqls(insert.repeat(6000) + "SELECT 1;")).toHaveLength(6001);
   });
 
   it("takes only the top-level FORMAT clause of an INSERT as inline data", () => {
@@ -308,7 +308,9 @@ describe("splitStatements", () => {
       "SELECT * FROM t FORMAT TSV;",
       "INSERT INTO t SELECT format f FROM s;",
       "INSERT INTO t SELECT * FROM (SELECT * FROM s ORDER BY format x);",
-      "INSERT INTO t SELECT * FROM format f JOIN format g ON f.a = g.a;",
+      "INSERT INTO t SELECT * FROM db.format f;",
+      "INSERT INTO t SELECT * FROM s, format f;",
+      'INSERT INTO t SELECT * FROM format "f" JOIN format "g" USING a;',
       "INSERT INTO format SELECT 3;",
       "INSERT INTO format/**/SELECT 3;",
       "INSERT INTO format FORMAT Values (1);",
@@ -322,6 +324,9 @@ describe("splitStatements", () => {
       "INSERT INTO t FORMAT “TSV”",
       "INSERT INTO t SELECT x FROM input('x String') AS select FORMAT TSV",
       "INSERT INTO t SELECT x FROM input('x String') AS as FORMAT TSV",
+      "INSERT INTO join FORMAT TSV",
+      "INSERT INTO db.format FORMAT TSV",
+      "INSERT INTO t SELECT as FROM input('as String') ORDER BY from FORMAT TSV",
     ]) {
       const insert = first + "\n1;2";
       expect(sqls(insert + "\n\nSELECT 2;")).toEqual([insert, "SELECT 2;"]);

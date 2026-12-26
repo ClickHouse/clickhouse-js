@@ -126,12 +126,25 @@ function nextSignificant(at: TokenAt, i: number): number {
 
 /**
  * The offset of the inline data when the FORMAT keyword at the index `i` starts
- * the inline data of an INSERT statement, else -1. The Values format is
- * excluded: its data ends at `;`, as a query does.
+ * the inline data of an INSERT statement, else -1. `before` is the token before
+ * FORMAT. The Values format is excluded: its data ends at `;`, as a query does.
  */
-function insertDataStart(text: string, at: TokenAt, i: number): number {
+function insertDataStart(
+  text: string,
+  at: TokenAt,
+  i: number,
+  before: string,
+): number {
+  // `t.format` and `FROM t, format` are names.
+  if (before === "." || before === ",") return -1;
   const name = at(nextSignificant(at, i + 1));
-  if (name?.type !== "BareWord" && name?.type !== "QuotedIdentifier") return -1;
+  if (name?.type === "QuotedIdentifier") {
+    // `FROM format "f"` has a quoted alias. The rule is only for a quoted word:
+    // AS, FROM and JOIN can be names too, as in `INSERT INTO join FORMAT TSV`.
+    if (["AS", "FROM", "JOIN"].includes(before)) return -1;
+  } else if (name?.type !== "BareWord") {
+    return -1;
+  }
   if (identifierName(text, name).toUpperCase() === "VALUES") return -1;
   return isClauseKeyword(bareWord(text, name)) ? -1 : name.end;
 }
@@ -151,8 +164,7 @@ function statementEnd(
   // its top-level FROM: `INSERT INTO t SELECT * FROM input('x UInt8') FORMAT
   // TSV`. Before that FROM, `format` is in the select list.
   let inSelectList = false;
-  // A word after AS, FROM or JOIN is a name, as in `FROM format AS select`.
-  let isName = false;
+  let before = "";
   let i = first;
   for (let t = at(i); t !== undefined; t = at(++i)) {
     if (!isSignificant(t)) continue;
@@ -160,14 +172,16 @@ function statementEnd(
       return { end: t.begin, inlineData: false };
     }
     depth += depthChange(t);
-    const word: string = isName ? "" : bareWord(text, t);
-    isName = word === "AS" || word === "FROM" || word === "JOIN";
+    const word = bareWord(text, t);
+    const previous = before;
+    before = text.slice(t.begin, t.end).toUpperCase();
     keyword ??= word;
     if (depth > 0) continue;
-    if (word === "SELECT") inSelectList = true;
+    // `AS select` is an alias.
+    if (word === "SELECT" && previous !== "AS") inSelectList = true;
     else if (word === "FROM") inSelectList = false;
     else if (word === "FORMAT" && keyword === "INSERT" && !inSelectList) {
-      const dataStart = insertDataStart(text, at, i);
+      const dataStart = insertDataStart(text, at, i, previous);
       if (dataStart >= 0) {
         // The inline data ends at an empty line.
         const k = text.indexOf("\n\n", dataStart);

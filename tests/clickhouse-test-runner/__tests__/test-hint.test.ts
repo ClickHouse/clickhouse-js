@@ -44,6 +44,12 @@ describe("parseTestHint", () => {
     ).toEqual([62, 43]);
   });
 
+  it("reports a comment inside a hint", () => {
+    expect(
+      parseTestHint("SELECT 1; -- { serverError 62 -- x }").parseError,
+    ).toContain("-- x");
+  });
+
   it("reads a hint in the inline data of an INSERT", () => {
     // clickhouse-client does this on purpose, see ClientBase::executeMultiQuery.
     const sql = "INSERT INTO t FORMAT CSV 'a' -- { serverError 27 }";
