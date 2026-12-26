@@ -46,6 +46,15 @@ import {
   readVariant,
 } from "./composite.js";
 import { readJSON } from "./json.js";
+import {
+  readGeometry,
+  readLineString,
+  readMultiLineString,
+  readMultiPolygon,
+  readPoint,
+  readPolygon,
+  readRing,
+} from "./geo.js";
 
 /**
  * Read one `Dynamic` value. A `Dynamic` is SELF-DESCRIBING: every value is a
@@ -54,14 +63,15 @@ import { readJSON } from "./json.js";
  * generic runtime dispatch is correct and unavoidable. {@link readDynamicType}
  * parses the type header into a value `Reader`; here we just invoke it.
  *
- * GOTCHA — wrappers are erased. `Dynamic` stores the CONCRETE type of the stored
- * value, never a wrapper: a non-null `Nullable(UInt8)` is stored as plain
+ * At the top level, `Dynamic` erases `Nullable` and `Variant` wrappers.
+ * A non-null `Nullable(UInt8)` is stored as plain
  * `UInt8`, an active `Variant(...)` as just its current alternative's type. A
  * NULL (from any source) is stored as `Nothing` (tag 0x00) and decodes to
- * `null`. So you never see Nullable/Variant tags here.
+ * `null`. A `SimpleAggregateFunction(f, T)` can keep its header and stores
+ * the value as `T`.
  *
- * For a Dynamic-heavy hot path where the same few types recur, parse the type
- * once and reuse the returned reader across rows instead of re-parsing.
+ * Call `readDynamic` for each value, even when its type repeats. The reader
+ * from {@link readDynamicType} consumes only the payload after its header.
  */
 export function readDynamic(state: Cursor): unknown {
   return readDynamicType(state)(state);
@@ -80,7 +90,7 @@ export function readDynamic(state: Cursor): unknown {
  * fields in the header, which we consume to reach the value reader.
  *
  * Only the tags ClickHouse actually emits for stored `Dynamic` values are
- * handled (wrappers are erased — see {@link readDynamic}). Unknown tags throw
+ * handled (see {@link readDynamic}). Unknown tags throw
  * with the tag value so you can extend this switch for the types your data
  * actually contains.
  */
@@ -276,21 +286,60 @@ export function readDynamicType(state: Cursor): Reader<unknown> {
     case 0x2b:
       readUInt8(state); // max_dynamic_types — storage threshold, not used to decode
       return readDynamic;
-    // Custom type (0x2c): the type name is written as a String and must be
-    // re-parsed to learn the real type — we don't have a type-name parser.
-    case 0x2c:
-      throw new RangeError(
-        "RowBinary: Dynamic type 0x2c (custom type, name-encoded) is not supported — requires parsing the type name string",
-      );
+    // Custom types carry a name. A top-level Geometry becomes its active
+    // alternative, but a nested Geometry keeps its discriminant.
+    case 0x2c: {
+      const name = readString(state);
+      switch (name) {
+        case "Point":
+          return readPoint;
+        case "MultiPoint": // Same Array(Point) layout as Ring.
+        case "Ring":
+          return readRing;
+        case "LineString":
+          return readLineString;
+        case "MultiLineString":
+          return readMultiLineString;
+        case "Polygon":
+          return readPolygon;
+        case "MultiPolygon":
+          return readMultiPolygon;
+        case "Geometry":
+          return readGeometry;
+        default:
+          throw new RangeError(
+            `RowBinary: unsupported Dynamic custom type 0x2c: ${JSON.stringify(name)}`,
+          );
+      }
+    }
     case 0x2d:
       return readBool;
-    // SimpleAggregateFunction (0x2e): transparent — the value is just its
-    // underlying type T. The header is (function_name String, argument types);
-    // extend here by consuming those, then returning T's reader.
-    case 0x2e:
-      throw new RangeError(
-        "RowBinary: Dynamic type 0x2e (SimpleAggregateFunction) is not supported yet — consume the header, then read the inner T",
-      );
+    // SimpleAggregateFunction(f, T) stores a value of T. The name and
+    // parameters precede the argument type list in the header.
+    case 0x2e: {
+      readString(state); // function name
+      const parameters = readUVarint(state);
+      for (let i = 0; i < parameters; i++) {
+        const kind = readUInt8(state);
+        if (kind !== 0x01 && kind !== 0x02) {
+          throw new RangeError(
+            `RowBinary: unsupported SimpleAggregateFunction parameter type 0x${kind.toString(16)}`,
+          );
+        }
+        // Integer limits such as groupUniqArrayArray(N) can exceed 2^53.
+        // Skip the UInt64 or Int64 varint without converting it to a number.
+        while (readUInt8(state) & 0x80) {
+          // The high bit signals another byte.
+        }
+      }
+      const argumentCount = readUVarint(state);
+      if (argumentCount !== 1) {
+        throw new RangeError(
+          `RowBinary: expected one SimpleAggregateFunction argument, got ${argumentCount}`,
+        );
+      }
+      return readDynamicType(state);
+    }
     // Nested(...) (0x2f): on the wire it IS Array(Tuple(...)). The header is
     // identical to a named Tuple's (count, then (name String, type) pairs), and
     // the value is an Array of those tuples, so compose readArray + readTupleNamed.
