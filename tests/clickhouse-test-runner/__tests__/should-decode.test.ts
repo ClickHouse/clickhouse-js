@@ -86,9 +86,18 @@ describe("shouldDecode", () => {
     ["a line comment", "SELECT 1 -- FORMAT JSON\n"],
     ["a block comment", "SELECT /* FORMAT JSON */ 1"],
     ["a column name", "SELECT format FROM t"],
+    [
+      "a tuple field",
+      "WITH CAST(tuple(7) AS Tuple(format UInt8)) AS t SELECT t.format f;",
+    ],
+    [
+      "a tuple field",
+      "WITH CAST(tuple(7) AS Tuple(format UInt8)) AS t SELECT t. /* c */ format f;",
+    ],
     ["a sort key", "SELECT 7 AS format ORDER BY format DESCENDING"],
     ["a sort key", "SELECT 7 AS format ORDER BY format/**/ASCENDING"],
     ["an alias", "SELECT 1 AS format ORDER BY format DESC"],
+    ["parentheses", "SELECT * FROM (SELECT 1 AS a FORMAT x"],
   ])("decodes a statement with FORMAT in %s: %s", (_, sql) => {
     expect(shouldDecode(sql)).toBe(true);
   });
