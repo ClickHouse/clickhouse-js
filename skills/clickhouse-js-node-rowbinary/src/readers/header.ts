@@ -21,9 +21,12 @@ export interface RowBinaryHeader {
  */
 export function readHeader(state: Cursor): RowBinaryHeader {
   const count = readUVarint(state);
-  const names: string[] = new Array(count);
-  for (let i = 0; i < count; i++) names[i] = readString(state);
-  const types: string[] = new Array(count);
-  for (let i = 0; i < count; i++) types[i] = readString(state);
+  // Grow the arrays as the strings arrive rather than sizing them from `count`:
+  // a short or damaged reply can declare millions of columns, and
+  // `new Array(count)` would allocate for all of them before the first name.
+  const names: string[] = [];
+  for (let i = 0; i < count; i++) names.push(readString(state));
+  const types: string[] = [];
+  for (let i = 0; i < count; i++) types.push(readString(state));
   return { names, types };
 }

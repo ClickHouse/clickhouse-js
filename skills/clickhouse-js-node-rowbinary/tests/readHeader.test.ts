@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { query } from "./clickhouse.js";
-import { Cursor } from "../src/readers/core.js";
+import { Cursor, NeedMoreData } from "../src/readers/core.js";
 import { readHeader } from "../src/readers/header.js";
 
 /** Fetch a `RowBinaryWithNamesAndTypes` response (header + rows) as a cursor. */
@@ -18,5 +18,20 @@ describe("readHeader", () => {
     });
     // Cursor now points at the row payload (the first column's UInt32).
     expect(s.buf.readUInt32LE(s.pos)).toBe(7);
+  });
+
+  it("doesn't size the arrays from the column count before reading the names", () => {
+    // A 4-byte header that declares 2^25 columns and then ends.
+    const s = new Cursor(Buffer.from([0x80, 0x80, 0x80, 0x10]));
+    const before = process.memoryUsage().heapUsed;
+    let thrown: unknown;
+    try {
+      readHeader(s);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBe(NeedMoreData);
+    // new Array(2^25) takes 256 MiB.
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(64 * 2 ** 20);
   });
 });
