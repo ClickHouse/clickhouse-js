@@ -97,24 +97,42 @@ export function isClauseKeyword(word: string): boolean {
   return CLAUSE_KEYWORDS.has(word.toUpperCase());
 }
 
-/** The token at an index, or undefined after the end of the text. */
-type TokenAt = (i: number) => Token | undefined;
+/**
+ * The token at an index, or undefined after the end of the text. `forget(i)`
+ * says that the tokens before the index `i` are not needed any more.
+ */
+type TokenAt = ((i: number) => Token | undefined) & {
+  forget(i: number): void;
+};
 
 /**
  * The tokens of `text` from the offset `from`. A token is read when it is
- * needed, so the lexer does not read inline data, which is not SQL.
+ * needed, so the lexer does not read inline data, which is not SQL. The reader
+ * does not keep the tokens that the splitter forgets, such as the values of a
+ * long `INSERT ... VALUES`.
  */
 function tokenReader(text: string, from: number): TokenAt {
   const source = lex(text, from);
-  const tokens: Token[] = [];
-  return (i) => {
-    while (tokens.length <= i) {
+  let tokens: Token[] = [];
+  // The index of tokens[0].
+  let first = 0;
+  const at = (i: number): Token | undefined => {
+    if (i < first) throw new Error(`token ${i} is forgotten`);
+    while (first + tokens.length <= i) {
       const next = source.next();
       if (next.done) return undefined;
       tokens.push(next.value);
     }
-    return tokens[i];
+    return tokens[i - first];
   };
+  return Object.assign(at, {
+    forget(i: number): void {
+      // Drop tokens in blocks, so that the copies take linear time.
+      if (i - first < 1024) return;
+      tokens = tokens.slice(i - first);
+      first = i;
+    },
+  });
 }
 
 /** The index of the first significant token from `i` on, or of the end. */
@@ -152,12 +170,14 @@ function insertDataStart(
 /**
  * The end of the statement that starts at the token `first`: the offset of its
  * `;`, of the empty line that ends its inline data, or of the end of the text.
+ * `index` is the index of the last token that it read: the `;`, the FORMAT
+ * keyword of the inline data, or the end of the text.
  */
 function statementEnd(
   text: string,
   at: TokenAt,
   first: number,
-): { end: number; inlineData: boolean } {
+): { end: number; inlineData: boolean; index: number } {
   let depth = 0;
   let keyword: string | undefined;
   // After a SELECT, the FORMAT clause comes at the end of the SELECT, so after
@@ -167,9 +187,10 @@ function statementEnd(
   let before = "";
   let i = first;
   for (let t = at(i); t !== undefined; t = at(++i)) {
+    at.forget(i);
     if (!isSignificant(t)) continue;
     if (t.type === "Semicolon" && depth <= 0) {
-      return { end: t.begin, inlineData: false };
+      return { end: t.begin, inlineData: false, index: i };
     }
     depth += depthChange(t);
     const word = bareWord(text, t);
@@ -185,11 +206,11 @@ function statementEnd(
       if (dataStart >= 0) {
         // The inline data ends at an empty line.
         const k = text.indexOf("\n\n", dataStart);
-        return { end: k >= 0 ? k : text.length, inlineData: true };
+        return { end: k >= 0 ? k : text.length, inlineData: true, index: i };
       }
     }
   }
-  return { end: text.length, inlineData: false };
+  return { end: text.length, inlineData: false, index: i };
 }
 
 function trimEndSpace(s: string): string {
@@ -241,12 +262,11 @@ function statementRanges(
     while (at(i)?.type === "Whitespace") i++;
     const first = at(i);
     if (first === undefined || !at(nextSignificant(at, i))) return out;
-    const { end, inlineData } = statementEnd(text, at, i);
+    const { end, inlineData, index } = statementEnd(text, at, i);
     let fullEnd = end;
     if (!inlineData && end < n) {
-      // Consume the semicolons after the statement.
-      let k = i;
-      while (at(k)!.begin < end) k++;
+      // Consume the semicolons after the statement. The first one is at `index`.
+      let k = index;
       while (at(k)?.type === "Semicolon") {
         fullEnd = at(k)!.end;
         k = nextSignificant(at, k + 1);
@@ -259,6 +279,7 @@ function statementRanges(
     }
     out.push({ begin: first.begin, end, fullEnd });
     if (!inlineData) {
+      i = index;
       while ((at(i)?.end ?? Infinity) <= fullEnd) i++;
       const next = at(i);
       if (!next || next.begin >= fullEnd || next.type === "Whitespace")

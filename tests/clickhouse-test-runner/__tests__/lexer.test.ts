@@ -61,11 +61,18 @@ describe("lex", () => {
     const text = "SELECT 'é'; SELECT “👍”; SELECT 'я'";
     const offsets = [11, 24, 0, 11, 24];
     const expected = offsets.map((from) => tokens(text.slice(from)));
-    // Forward, back, and again after another text.
+    // Forward, back, and again after another text of the same length.
+    const other = text.replace("'я'", " 42");
     const actual = offsets.map((from) => tokens(text, from));
-    expect(tokens("SELECT 1")).toHaveLength(3);
+    expect(tokens(other, 24).at(-1)).toEqual(["Number", "42"]);
     actual.push(tokens(text, 24));
     expect(actual).toEqual([...expected, expected[1]]);
     expect(expected[1]!.at(-1)).toEqual(["StringLiteral", "'я'"]);
+  });
+
+  it("refuses an offset that is not between two characters", () => {
+    expect(() => lex("👍x", 1).next()).toThrow(RangeError);
+    expect(() => lex("x", -1).next()).toThrow(RangeError);
+    expect(tokens("👍x", 2)).toEqual([["BareWord", "x"]]);
   });
 });

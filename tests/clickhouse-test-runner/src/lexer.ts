@@ -94,6 +94,15 @@ function load(
  */
 export function* lex(text: string, from = 0): Generator<Token, undefined> {
   const call = ++activeCall;
+  // An offset between the two halves of a surrogate pair has no UTF-8 offset.
+  const low = text.charCodeAt(from);
+  const high = text.charCodeAt(from - 1);
+  if (
+    from < 0 ||
+    (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff)
+  ) {
+    throw new RangeError(`lex(): offset ${from} is not between two characters`);
+  }
   const { textEnd, ascii, byte } = load(text, from);
   const outBegin = textEnd;
   const outEnd = outBegin + 4;
