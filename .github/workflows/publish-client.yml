@@ -10,13 +10,22 @@ name: "publish: client"
 # Both use npm OIDC authentication with provenance, and both deploy through the
 # protected `npm-publish` environment (release branch only + manual approval).
 #
+# A head build is only made for an unreleased version: the `plan` job (no
+# environment, so no approval request) skips the `head` job when the version in
+# package.json is already on npm. So a release of the other client, which also
+# changes the shared lockfile, does not start an approval request here. Bump
+# the version to release the package.
+#
+# The latest dispatch takes the tested head version as the `head_version`
+# input. The `verify` job (no environment) checks that it is a head build of
+# the commit that the run builds, so latest is built from the tested commit.
+#
 # The push trigger is path-scoped to this package's own sources, the shared
 # common sources it bundles via the `src/common` symlink
 # (packages/client-common/src), and the repo-root files its published tarball
 # depends on (README/LICENSE, the bundled skills/, and the shared
-# lockfile/tsconfig). So a change to only one client no longer republishes the
-# others, but a change to the shared common sources publishes a new head build
-# for every client that bundles them.
+# lockfile/tsconfig). These filters only decide when the workflow starts: the
+# `plan` job below decides if a head build is made.
 #
 # Before publishing, a smoke test packs the freshly built package into a
 # tarball, installs it into a throwaway app, and runs ESM + CJS checks against
@@ -37,6 +46,11 @@ concurrency:
 on:
   # for the latest workflow
   workflow_dispatch:
+    inputs:
+      head_version:
+        description: "The tested head version, for example 1.26.0-head.27ed965.1. The run fails if release is no longer at its commit."
+        required: true
+        type: string
   # for the head workflow
   push:
     branches:
@@ -62,9 +76,39 @@ env:
   NPM_CONFIG_FETCH_TIMEOUT: "600000"
 
 jobs:
+  plan:
+    name: "Check that the @clickhouse/client version is unreleased"
+    if: github.ref == 'refs/heads/release' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      publish: ${{ steps.check.outputs.publish }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Check whether the version is on npm
+        id: check
+        run: |
+          VERSION=$(node -p "require('./packages/client-node/package.json').version")
+          if [ "$(.scripts/npm_version_exists.sh @clickhouse/client "$VERSION")" = true ]; then
+            echo "@clickhouse/client@$VERSION is already released: no head build." >> "$GITHUB_STEP_SUMMARY"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "@clickhouse/client@$VERSION is unreleased: head build." >> "$GITHUB_STEP_SUMMARY"
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
   head:
     name: "Publish @clickhouse/client (head)"
-    if: github.ref == 'refs/heads/release' && github.event_name == 'push'
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     environment: npm-publish
     outputs:
@@ -106,8 +150,29 @@ jobs:
             --provenance \
             --tag head
 
+  verify:
+    name: "Check that release is at the tested head build"
+    if: github.ref == 'refs/heads/release' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+
+      - name: Check the head version
+        env:
+          HEAD_VERSION: ${{ inputs.head_version }}
+        run: .scripts/check_head_version.sh @clickhouse/client packages/client-node "$HEAD_VERSION"
+
   publish:
     name: "Publish @clickhouse/client"
+    needs: verify
     if: github.ref == 'refs/heads/release' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: npm-publish
