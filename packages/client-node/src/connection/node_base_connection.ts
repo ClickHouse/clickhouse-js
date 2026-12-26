@@ -116,6 +116,9 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
         const searchParams = toSearchParams({
           database: undefined,
           query: PingQuery,
+          clickhouse_settings: params.clickhouse_settings,
+          session_id: params.session_id,
+          role: params.role,
           query_id,
         });
         result = await this.request(
@@ -124,7 +127,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
             method: "GET",
             url: transformUrl({ url: this.params.url, searchParams }),
             abort_signal: controller.signal,
-            headers: this.buildRequestHeaders(),
+            headers: this.buildRequestHeaders(params),
             query_id,
             log_writer,
             log_level,
@@ -138,7 +141,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
             method: "GET",
             url: transformUrl({ url: this.params.url, pathname: "/ping" }),
             abort_signal: controller.signal,
-            headers: this.buildRequestHeaders(),
+            headers: this.buildRequestHeaders(params),
             query_id,
             log_writer,
             log_level,
@@ -449,7 +452,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
   }
 
   protected defaultHeadersWithOverride(
-    params?: ConnBaseQueryParams,
+    params?: Omit<ConnBaseQueryParams, "query">,
   ): Http.OutgoingHttpHeaders {
     return {
       // Custom HTTP headers from the client configuration
@@ -464,7 +467,7 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
   }
 
   protected buildRequestHeaders(
-    params?: ConnBaseQueryParams,
+    params?: Omit<ConnBaseQueryParams, "query">,
   ): Http.OutgoingHttpHeaders {
     const headers = this.defaultHeadersWithOverride(params);
     if (isJWTAuth(params?.auth)) {

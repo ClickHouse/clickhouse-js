@@ -6,6 +6,7 @@ import type {
   ConnectionParams,
   ConnInsertParams,
   ConnInsertResult,
+  ConnPingParams,
   ConnPingResult,
   ConnQueryResult,
   ResponseHeaders,
@@ -179,16 +180,20 @@ export class WebConnection implements Connection<ReadableStream> {
     };
   }
 
-  async ping(): Promise<ConnPingResult> {
+  async ping(params: ConnPingParams): Promise<ConnPingResult> {
     // ClickHouse /ping endpoint does not support CORS,
     // so we are using a simple SELECT as a workaround
     try {
       const response = await this.request({
         body: null,
+        params,
         searchParams: toSearchParams({
           database: undefined,
           query: `SELECT 'ping'`,
-          query_id: getQueryId(undefined),
+          clickhouse_settings: params.clickhouse_settings,
+          session_id: params.session_id,
+          role: params.role,
+          query_id: getQueryId(params.query_id),
         }),
         method: "GET",
       });
@@ -220,7 +225,7 @@ export class WebConnection implements Connection<ReadableStream> {
     headers: prebuiltHeaders,
   }: {
     body: string | null;
-    params?: ConnBaseQueryParams;
+    params?: Omit<ConnBaseQueryParams, "query">;
     searchParams?: URLSearchParams;
     pathname?: string;
     method?: "GET" | "POST";
@@ -346,7 +351,7 @@ export class WebConnection implements Connection<ReadableStream> {
   }
 
   private defaultHeadersWithOverride(
-    params?: ConnBaseQueryParams,
+    params?: Omit<ConnBaseQueryParams, "query">,
   ): Record<string, string> {
     let authHeader: string;
     if (isJWTAuth(params?.auth)) {
