@@ -114,12 +114,17 @@ function parseHintBody(h: TestHint, body: string, leading: boolean): void {
 /** Parse the test hints in the comments of a statement (its `full` text). */
 export function parseTestHint(full: string): TestHint {
   const h = emptyHint();
+  // `parseHintBody` lexes the body, and that ends the lex() call of `full`. So
+  // keep only the hint bodies, and parse them after the last token of `full`:
+  // the tokens of inline data are not kept.
+  const bodies: { body: string; leading: boolean }[] = [];
   let leading = true;
-  for (const t of [...lex(full)]) {
+  for (const t of lex(full)) {
     if (isSignificant(t)) leading = false;
     if (t.type !== "Comment") continue;
     const body = /\{([^}]*)\}/.exec(full.slice(t.begin, t.end));
-    if (body) parseHintBody(h, body[1]!, leading);
+    if (body) bodies.push({ body: body[1]!, leading });
   }
+  for (const { body, leading } of bodies) parseHintBody(h, body, leading);
   return h;
 }

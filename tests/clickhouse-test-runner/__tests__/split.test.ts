@@ -299,8 +299,11 @@ describe("splitStatements", () => {
   });
 
   it("does not read the script again for each inline data", () => {
-    const insert = "INSERT INTO t FORMAT TSV\nit's\n\n";
-    expect(sqls(insert.repeat(6000) + "SELECT 1;")).toHaveLength(6001);
+    // ASCII text and text with other characters take other paths in the lexer.
+    for (const row of ["it's", "it’s"]) {
+      const insert = `INSERT INTO t FORMAT TSV\n${row}\n\n`;
+      expect(sqls(insert.repeat(50_000) + "SELECT 1;")).toHaveLength(50_001);
+    }
   });
 
   it("takes only the top-level FORMAT clause of an INSERT as inline data", () => {

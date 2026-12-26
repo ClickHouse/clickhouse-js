@@ -56,4 +56,16 @@ describe("lex", () => {
       ["BareWord", "b"],
     ]);
   });
+
+  it("starts at the given offset after non-ASCII text", () => {
+    const text = "SELECT 'é'; SELECT “👍”; SELECT 'я'";
+    const offsets = [11, 24, 0, 11, 24];
+    const expected = offsets.map((from) => tokens(text.slice(from)));
+    // Forward, back, and again after another text.
+    const actual = offsets.map((from) => tokens(text, from));
+    expect(tokens("SELECT 1")).toHaveLength(3);
+    actual.push(tokens(text, 24));
+    expect(actual).toEqual([...expected, expected[1]]);
+    expect(expected[1]!.at(-1)).toEqual(["StringLiteral", "'я'"]);
+  });
 });

@@ -43,6 +43,50 @@ export interface Token {
 
 let activeCall = 0;
 
+// The buffers must start at `__heap_base`: the stack of the module is below.
+// `clickhouse_lexer_size.value` is the address of the size, 1024. That is more
+// than the size, and the package uses it in the same way.
+const lexer = wasm.__heap_base.value;
+const textBegin = lexer + wasm.clickhouse_lexer_size.value;
+
+/**
+ * The text in the memory of the module, and one known pair of offsets in it: an
+ * offset in the string and the same offset in its UTF-8 bytes. The splitter
+ * reads one script from many offsets, so the script is copied only once.
+ */
+let loaded:
+  | {
+      text: string;
+      textEnd: number;
+      ascii: boolean;
+      char: number;
+      byte: number;
+    }
+  | undefined;
+
+function load(
+  text: string,
+  from: number,
+): { textEnd: number; ascii: boolean; byte: number } {
+  if (loaded?.text !== text) {
+    const bytes = Buffer.from(text);
+    const textEnd = textBegin + bytes.length;
+    const missing = textEnd + 8 - wasm.memory.buffer.byteLength;
+    if (missing > 0) wasm.memory.grow(Math.ceil(missing / 65536));
+    Buffer.from(wasm.memory.buffer).set(bytes, textBegin);
+    // Only ASCII text has one byte for each character.
+    const ascii = bytes.length === text.length;
+    loaded = { text, textEnd, ascii, char: 0, byte: 0 };
+  }
+  if (loaded.ascii) return { ...loaded, byte: from };
+  // Count the bytes from the known pair of offsets, so that the bytes before
+  // it are not counted again.
+  if (from < loaded.char) Object.assign(loaded, { char: 0, byte: 0 });
+  loaded.byte += Buffer.byteLength(text.slice(loaded.char, from));
+  loaded.char = from;
+  return loaded;
+}
+
 /**
  * Read the tokens of `text` from the offset `from` to the end. Whitespace,
  * comments and errors are tokens too, so the tokens cover all of the text. All
@@ -50,29 +94,22 @@ let activeCall = 0;
  */
 export function* lex(text: string, from = 0): Generator<Token, undefined> {
   const call = ++activeCall;
-  const bytes = Buffer.from(text.slice(from));
-  // The buffers must start at `__heap_base`: the stack of the module is below.
-  // `clickhouse_lexer_size.value` is the address of the size, 1024. That is more
-  // than the size, and the package uses it in the same way.
-  const lexer = wasm.__heap_base.value;
-  const textBegin = lexer + wasm.clickhouse_lexer_size.value;
-  const textEnd = textBegin + bytes.length;
+  const { textEnd, ascii, byte } = load(text, from);
   const outBegin = textEnd;
   const outEnd = outBegin + 4;
-  const missing = outEnd + 4 - wasm.memory.buffer.byteLength;
-  if (missing > 0) wasm.memory.grow(Math.ceil(missing / 65536));
   const memory = Buffer.from(wasm.memory.buffer);
-  memory.set(bytes, textBegin);
 
   let begin = from;
-  let byteBegin = textBegin;
-  wasm.clickhouse_lexer_create(lexer, textBegin, textEnd, 0);
+  let byteBegin = textBegin + byte;
+  wasm.clickhouse_lexer_create(lexer, byteBegin, textEnd, 0);
   for (;;) {
     const type = wasm.clickhouse_lexer_next_token(lexer, outBegin, outEnd);
     if (wasm.clickhouse_lexer_token_is_end(type)) return;
     const byteEnd = memory.readUInt32LE(outEnd);
     // The lexer counts UTF-8 bytes, a token has offsets in the string.
-    const end = begin + memory.toString("utf8", byteBegin, byteEnd).length;
+    const end = ascii
+      ? byteEnd - textBegin
+      : begin + memory.toString("utf8", byteBegin, byteEnd).length;
     yield { type: TOKEN_NAMES[type]!, begin, end };
     if (call !== activeCall) throw new Error("Another lex() call is active");
     begin = end;
