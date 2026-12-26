@@ -306,6 +306,39 @@ describe("splitStatements", () => {
     }
   });
 
+  it("splits statements with more tokens than the reader keeps", () => {
+    const values =
+      "INSERT INTO t VALUES " +
+      Array.from({ length: 2000 }, (_, i) => `(${i})`).join(",") +
+      ";";
+    const select =
+      "SELECT " + Array.from({ length: 2000 }, (_, i) => i).join(", ");
+    // The last statement has no `;`: it ends at the end of the text.
+    const last = values.slice(0, -1);
+    const statements = splitStatements(
+      `${values} -- { serverError 62 }\nSELECT 1;;\n${select};\n${last}\n`,
+    );
+    expect(statements.map((s) => s.sql)).toEqual([
+      values,
+      "SELECT 1;",
+      select + ";",
+      last,
+    ]);
+    expect(statements[0]!.full).toBe(values + " -- { serverError 62 }");
+    expect(statements[0]!.hint.serverErrors).toEqual([62]);
+  });
+
+  it("splits at a `;` where the reader drops old tokens", () => {
+    // The reader drops tokens in blocks of 1,024. These `;` fall on each index
+    // around the first block end.
+    for (const space of ["", " "]) {
+      for (let n = 505; n <= 520; n++) {
+        const select = "SELECT " + Array(n).fill("1").join(",") + space + ";";
+        expect(sqls(`${select}\nSELECT 2;`)).toEqual([select, "SELECT 2;"]);
+      }
+    }
+  });
+
   it("takes only the top-level FORMAT clause of an INSERT as inline data", () => {
     for (const first of [
       "SELECT * FROM t FORMAT TSV;",

@@ -170,8 +170,9 @@ function insertDataStart(
 /**
  * The end of the statement that starts at the token `first`: the offset of its
  * `;`, of the empty line that ends its inline data, or of the end of the text.
- * `index` is the index of the last token that it read: the `;`, the FORMAT
- * keyword of the inline data, or the end of the text.
+ * `index` is the index of the token where it stopped: the `;` or the FORMAT
+ * keyword of the inline data. At the end of the text, it is the index after the
+ * last token.
  */
 function statementEnd(
   text: string,
