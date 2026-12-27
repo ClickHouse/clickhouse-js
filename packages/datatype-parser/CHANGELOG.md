@@ -8,9 +8,9 @@
 
 ## New features
 
-- Parse `SimpleAggregateFunction(f, T)` with a bare aggregate name or scalar literal parameters, for example `SimpleAggregateFunction(groupUniqArrayArray(2), Array(UInt64))`. ([#1281])
+- Parse `SimpleAggregateFunction(f, T)` with a bare aggregate name or scalar literal parameters, for example `SimpleAggregateFunction(groupUniqArrayArray(2), Array(UInt64))`. ([#1440])
 
-[#1281]: https://github.com/ClickHouse/clickhouse-js/issues/1281
+[#1440]: https://github.com/ClickHouse/clickhouse-js/pull/1440
 
 ## Migration Notes
 

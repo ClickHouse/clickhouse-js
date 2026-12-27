@@ -9,9 +9,9 @@
 
 ## New features
 
-- Decode `SimpleAggregateFunction(f, T)` columns as `T` directly from `RowBinaryWithNamesAndTypes` headers with `@clickhouse/datatype-parser` 0.1.4 or later. ([#1281])
+- Decode `SimpleAggregateFunction(f, T)` columns as `T` directly from `RowBinaryWithNamesAndTypes` headers with `@clickhouse/datatype-parser` 0.1.4 or later. ([#1440])
 
-[#1281]: https://github.com/ClickHouse/clickhouse-js/issues/1281
+[#1440]: https://github.com/ClickHouse/clickhouse-js/pull/1440
 
 # 0.2.1
 
