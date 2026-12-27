@@ -5,8 +5,9 @@
 ///
 /// Coverage mirrors the server's `ParserDataType` (`src/Parsers/ParserDataType.cpp`)
 /// with two deliberate omissions, deferred for now:
-///   * AggregateFunction / SimpleAggregateFunction — would pull in the full
-///     function-expression parser; a clear error is returned instead.
+///   * AggregateFunction states and general expressions in aggregate parameters.
+///     SimpleAggregateFunction(f, T) accepts a bare function name or one with
+///     scalar literal parameters.
 ///   * the new JSON/Object path-typed arguments (`JSON(a.b UInt32, SKIP x)`).
 ///     The bare `JSON` type and legacy `Object('json')` parse fine; the
 ///     object-argument syntax returns an error.

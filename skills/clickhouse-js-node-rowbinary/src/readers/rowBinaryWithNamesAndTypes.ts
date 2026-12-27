@@ -44,7 +44,7 @@ export interface CompiledStream {
 /**
  * Parse one ClickHouse type string and fold it into a {@link Reader}. Throws a
  * {@link RowBinaryTypeError} if the parser rejects the string (e.g. the
- * deliberately unsupported `AggregateFunction` / `SimpleAggregateFunction`) —
+ * deliberately unsupported `AggregateFunction` state) —
  * carrying the `typeString` and the parse `position`.
  */
 export function typeStringToReader(typeStr: string): Reader<unknown> {

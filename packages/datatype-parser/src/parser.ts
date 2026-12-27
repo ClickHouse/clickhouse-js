@@ -2,7 +2,7 @@
 /// (src/Parsers/ParserDataType.cpp) onto the self-contained AST in `ast.ts`.
 /// The control flow deliberately tracks the original: identifier + SQL-standard
 /// multi-word aliases, the Enum and Tuple special cases, then the generic
-/// parametric-argument loop. AggregateFunction/SimpleAggregateFunction and the
+/// parametric-argument loop. AggregateFunction states and the
 /// JSON object-argument syntax are reported as unsupported (see parser.h).
 ///
 /// This is the TypeScript port of the C++ `chdt/parser.cpp`.
@@ -223,9 +223,14 @@ class Parser {
     node.name = type_name;
 
     if (this.type() !== TokenType.OpeningParen) return node;
+    const argsStart = this.pos;
     this.advance();
 
-    if (!this.parseArgumentList(type_name, node.arguments)) return null;
+    if (!this.parseArgumentList(type_name, node.arguments)) {
+      // A parent type must not consume this failed argument's closing parenthesis.
+      this.pos = argsStart;
+      return null;
+    }
 
     if (this.type() !== TokenType.ClosingParen) return null;
     this.advance();
@@ -374,10 +379,9 @@ class Parser {
   private parseArgumentList(type_name: string, out: Node[]): boolean {
     const lower = toLower(type_name);
 
-    if (
-      type_name === "AggregateFunction" ||
-      type_name === "SimpleAggregateFunction"
-    ) {
+    if (type_name === "SimpleAggregateFunction")
+      return this.parseSimpleAggregateFunction(out);
+    if (type_name === "AggregateFunction") {
       this.setHardError(
         this.cur().begin,
         type_name + " is not supported by this parser yet",
@@ -410,6 +414,36 @@ class Parser {
       out.push(arg);
       ++arg_num;
     }
+    return true;
+  }
+
+  /// A SimpleAggregateFunction header has a function name, optionally with
+  /// literal parameters, followed by the single type stored in the column.
+  private parseSimpleAggregateFunction(out: Node[]): boolean {
+    const id = this.parseIdentifier();
+    if (!id.ok) return false;
+    const hasParams = this.type() === TokenType.OpeningParen;
+    const fn = makeNode(hasParams ? NodeKind.Function : NodeKind.Identifier);
+    fn.name = id.name;
+    if (hasParams) {
+      this.advance();
+      if (this.type() !== TokenType.ClosingParen) {
+        while (true) {
+          const param = this.parseScalarLiteral();
+          if (!param) return false;
+          fn.arguments.push(param);
+          if (this.type() !== TokenType.Comma) break;
+          this.advance();
+        }
+        if (this.type() !== TokenType.ClosingParen) return false;
+      }
+      this.advance();
+    }
+    if (this.type() !== TokenType.Comma) return false;
+    this.advance();
+    const valueType = this.parseType();
+    if (!valueType) return false;
+    out.push(fn, valueType);
     return true;
   }
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { parseDataType } from "@clickhouse/datatype-parser";
 import { query } from "./clickhouse.js";
 import { Cursor } from "../src/readers/core.js";
 import {
@@ -41,6 +42,58 @@ async function value(select: string): Promise<unknown> {
   expect(rows).toHaveLength(1);
   return rows[0]!.v;
 }
+
+// The standalone skill lockfile still uses the published 0.1.2 parser.
+// Only skip on its explicit rejection. PR CI packs the in-tree parser.
+const legacyParser =
+  parseDataType("SimpleAggregateFunction(sum, UInt64)").error?.message ===
+  "SimpleAggregateFunction is not supported by this parser yet";
+
+describe.skipIf(legacyParser)("SimpleAggregateFunction headers", () => {
+  it("reads multiple rows and leaves the next column aligned", async () => {
+    const cursor = new Cursor(
+      await query(
+        "SELECT CAST(number AS SimpleAggregateFunction(sum, UInt64)) AS v, toUInt8(number + 11) AS tail FROM numbers(3) FORMAT RowBinaryWithNamesAndTypes",
+      ),
+    );
+    const compiled = compileRowBinaryWithNamesAndTypes(cursor);
+    expect(compiled.types).toEqual([
+      "SimpleAggregateFunction(sum, UInt64)",
+      "UInt8",
+    ]);
+    expect(compiled.readRows(cursor)).toEqual([
+      { v: 0n, tail: 11 },
+      { v: 1n, tail: 12 },
+      { v: 2n, tail: 13 },
+    ]);
+    expect(cursor.pos).toBe(cursor.buf.length);
+  });
+
+  it("folds the value type after the function parameters in a cached reader", async () => {
+    const cursor = new Cursor(
+      await query(
+        "SELECT CAST([42, 43] AS SimpleAggregateFunction(groupUniqArrayArray(2), Array(UInt64))) AS v, toUInt8(7) AS tail FORMAT RowBinaryWithNamesAndTypes",
+      ),
+    );
+    const compiled = compileRowBinaryWithNamesAndTypes(
+      cursor,
+      createTypeReaderCache(),
+    );
+    expect(compiled.readRows(cursor)).toEqual([{ v: [42n, 43n], tail: 7 }]);
+    expect(cursor.pos).toBe(cursor.buf.length);
+  });
+
+  it("keeps the null flag of a nullable value", async () => {
+    const cursor = new Cursor(
+      await query(
+        "SELECT CAST(NULL AS SimpleAggregateFunction(min, Nullable(Int64))) AS v, toUInt8(7) AS tail FORMAT RowBinaryWithNamesAndTypes",
+      ),
+    );
+    const compiled = compileRowBinaryWithNamesAndTypes(cursor);
+    expect(compiled.readRows(cursor)).toEqual([{ v: null, tail: 7 }]);
+    expect(cursor.pos).toBe(cursor.buf.length);
+  });
+});
 
 describe("typeStringToReader (AST -> combinator fold)", () => {
   it("folds a nested composite type into a working reader", async () => {
