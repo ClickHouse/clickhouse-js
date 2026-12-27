@@ -93,3 +93,29 @@ export function readInt256(state: Cursor): bigint {
   const w3 = state.view.getBigInt64(start + 24, true);
   return (w3 << 192n) + (w2 << 128n) + (w1 << 64n) + w0;
 }
+
+/**
+ * Read an `Int512`: 64 bytes, little-endian, two's-complement. Always a
+ * `bigint`. The most-significant 64-bit word is read signed.
+ */
+export function readInt512(state: Cursor): bigint {
+  const start = advance(state, 64);
+  const w0 = state.view.getBigUint64(start, true);
+  const w1 = state.view.getBigUint64(start + 8, true);
+  const w2 = state.view.getBigUint64(start + 16, true);
+  const w3 = state.view.getBigUint64(start + 24, true);
+  const w4 = state.view.getBigUint64(start + 32, true);
+  const w5 = state.view.getBigUint64(start + 40, true);
+  const w6 = state.view.getBigUint64(start + 48, true);
+  const w7 = state.view.getBigInt64(start + 56, true);
+  return (
+    (w7 << 448n) +
+    (w6 << 384n) +
+    (w5 << 320n) +
+    (w4 << 256n) +
+    (w3 << 192n) +
+    (w2 << 128n) +
+    (w1 << 64n) +
+    w0
+  );
+}

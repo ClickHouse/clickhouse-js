@@ -7,9 +7,9 @@
  *
  * - core      — Cursor, Reader<T>, advance, NeedMoreData
  * - varint    — readUVarint
- * - integers  — readUInt8..readUInt256, readInt8..readInt256
+ * - integers  — readUInt8..readUInt256, readInt8..readInt512
  * - bool / enums / floats
- * - decimals  — DecimalValue, formatDecimal, readDecimal32..256
+ * - decimals  — DecimalValue, formatDecimal, readDecimal32..512
  * - strings   — readString, readFixedString, readFixedStringBytes
  * - uuid      — readUUID(+BigInt/HiLo), formatUUID(+Table)
  * - ip        — readIPv4/6, formatIPv4/6

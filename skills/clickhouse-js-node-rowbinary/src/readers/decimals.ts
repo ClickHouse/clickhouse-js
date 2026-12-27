@@ -1,5 +1,11 @@
 import { type Reader } from "./core.js";
-import { readInt32, readInt64, readInt128, readInt256 } from "./integers.js";
+import {
+  readInt32,
+  readInt64,
+  readInt128,
+  readInt256,
+  readInt512,
+} from "./integers.js";
 
 /**
  * A decimal kept lossless as its raw parts: `value = unscaled / 10 ** scale`.
@@ -35,7 +41,8 @@ export function formatDecimal([unscaled, scale]: DecimalValue): string {
  * `Reader` of the raw `[unscaled, scale]` pair (see {@link formatDecimal}).
  *
  * `Decimal(P, S)` is an alias: pick the width reader by precision P — P<=9 ->
- * Decimal32, <=18 -> Decimal64, <=38 -> Decimal128, <=76 -> Decimal256.
+ * Decimal32, <=18 -> Decimal64, <=38 -> Decimal128, <=76 -> Decimal256,
+ * <=153 -> Decimal512.
  */
 export function readDecimal32(scale: number): Reader<DecimalValue> {
   return (state) => [BigInt(readInt32(state)), scale];
@@ -54,4 +61,9 @@ export function readDecimal128(scale: number): Reader<DecimalValue> {
 /** Read a `Decimal256(P, S)`: 32-byte LE signed integer scaled by 10^S. Returns `[unscaled, scale]`; see {@link formatDecimal}. */
 export function readDecimal256(scale: number): Reader<DecimalValue> {
   return (state) => [readInt256(state), scale];
+}
+
+/** Read a 64-byte LE signed decimal integer scaled by 10^S. Returns `[unscaled, scale]`; see {@link formatDecimal}. */
+export function readDecimal512(scale: number): Reader<DecimalValue> {
+  return (state) => [readInt512(state), scale];
 }
