@@ -11,7 +11,7 @@
 /// (src/Parsers/ParserDataType.cpp) onto the self-contained AST in `ast.h`.
 /// The control flow deliberately tracks the original: identifier + SQL-standard
 /// multi-word aliases, the Enum and Tuple special cases, then the generic
-/// parametric-argument loop. AggregateFunction/SimpleAggregateFunction and the
+/// parametric-argument loop. AggregateFunction states and the
 /// JSON object-argument syntax are reported as unsupported (see parser.h).
 
 namespace chdt
@@ -178,10 +178,15 @@ private:
 
         if (type() != TokenType::OpeningParen)
             return node;
+        const size_t args_start = pos;
         advance();
 
         if (!parseArgumentList(type_name, node->arguments))
+        {
+            // A parent type must not consume this failed argument's closing parenthesis.
+            pos = args_start;
             return nullptr;
+        }
 
         if (type() != TokenType::ClosingParen)
             return nullptr;
@@ -355,7 +360,9 @@ private:
     {
         const std::string lower = toLower(type_name);
 
-        if (type_name == "AggregateFunction" || type_name == "SimpleAggregateFunction")
+        if (type_name == "SimpleAggregateFunction")
+            return parseSimpleAggregateFunction(out);
+        if (type_name == "AggregateFunction")
         {
             setHardError(cur().begin, type_name + " is not supported by this parser yet");
             return false;
@@ -393,6 +400,45 @@ private:
             out.push_back(arg);
             ++arg_num;
         }
+        return true;
+    }
+
+    /// SimpleAggregateFunction(f, T) or SimpleAggregateFunction(f(literals...), T).
+    bool parseSimpleAggregateFunction(std::vector<NodePtr> & out)
+    {
+        std::string name;
+        if (!parseIdentifier(name))
+            return false;
+        const bool has_params = type() == TokenType::OpeningParen;
+        auto fn = Node::make(has_params ? NodeKind::Function : NodeKind::Identifier);
+        fn->name = name;
+        if (has_params)
+        {
+            advance();
+            if (type() != TokenType::ClosingParen)
+            {
+                while (true)
+                {
+                    NodePtr param = parseScalarLiteral();
+                    if (!param)
+                        return false;
+                    fn->arguments.push_back(param);
+                    if (type() != TokenType::Comma)
+                        break;
+                    advance();
+                }
+                if (type() != TokenType::ClosingParen)
+                    return false;
+            }
+            advance();
+        }
+        if (type() != TokenType::Comma)
+            return false;
+        advance();
+        NodePtr value_type = parseType();
+        if (!value_type)
+            return false;
+        out = {fn, value_type};
         return true;
     }
 

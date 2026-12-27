@@ -219,7 +219,9 @@ captured here with a live, server-verified test:
   schema). Wrappers are erased (`Nullable`/`Variant` → concrete type).
 - **Transparent wrappers** — `LowCardinality(T)` / `SimpleAggregateFunction(f, T)`
   decode as the inner `T` (no dictionary layer in RowBinary); `Nested(...)` is
-  `Array(Tuple(...))` with no wire of its own.
+  `Array(Tuple(...))` with no wire of its own. Reading a
+  `SimpleAggregateFunction` directly from a `RowBinaryWithNamesAndTypes` header
+  requires `@clickhouse/datatype-parser` 0.1.4 or later.
 - **`AggregateFunction(...)`** — opaque, unframed state: not decodable or even
   skippable; finalize server-side instead.
 - **`FixedString`** preserves trailing NUL padding; **`Enum`** decodes to the

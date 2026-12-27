@@ -86,6 +86,56 @@ describe("parseDataType", () => {
     expect("element_names" in v).toBe(false);
   });
 
+  it("keeps the function name separate from the value type in SimpleAggregateFunction", () => {
+    expect(json("SimpleAggregateFunction(sum, UInt64)")).toEqual({
+      type: "DataType",
+      name: "SimpleAggregateFunction",
+      arguments: [
+        { type: "Identifier", name: "sum" },
+        { type: "DataType", name: "UInt64" },
+      ],
+    });
+  });
+
+  it("keeps literal parameters on the aggregate function", () => {
+    expect(
+      json("SimpleAggregateFunction(groupUniqArrayArray(2), Array(UInt64))"),
+    ).toEqual({
+      type: "DataType",
+      name: "SimpleAggregateFunction",
+      arguments: [
+        {
+          type: "Function",
+          name: "groupUniqArrayArray",
+          arguments: [{ type: "Literal", value_type: "UInt64", value: "2" }],
+        },
+        {
+          type: "DataType",
+          name: "Array",
+          arguments: [{ type: "DataType", name: "UInt64" }],
+        },
+      ],
+    });
+  });
+
+  it("rejects missing or extra SimpleAggregateFunction arguments and expressions", () => {
+    for (const type of [
+      "SimpleAggregateFunction()",
+      "SimpleAggregateFunction(1, UInt64)",
+      "SimpleAggregateFunction(sum)",
+      "Tuple(x UInt64, SimpleAggregateFunction(sum)",
+      "Array(SimpleAggregateFunction(sum)",
+      "Array(SimpleAggregateFunction()",
+      "SimpleAggregateFunction(sum, 1)",
+      "SimpleAggregateFunction(sum, UInt64, UInt64)",
+      "SimpleAggregateFunction(f(1 + 1), UInt64)",
+      "SimpleAggregateFunction(f(2, x), UInt64)",
+      "SimpleAggregateFunction(f(2, UInt64)",
+    ]) {
+      expect(parseDataType(type).ok(), type).toBe(false);
+    }
+  });
+
   it("Dynamic(max_types = 5) parses to an equals Function argument", () => {
     expect(json("Dynamic(max_types = 5)")).toEqual({
       type: "DataType",

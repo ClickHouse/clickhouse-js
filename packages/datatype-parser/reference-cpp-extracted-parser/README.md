@@ -335,10 +335,15 @@ auto-assigned → generic `DataType`), named/unnamed/mixed tuples, `Nested`,
 `Dynamic(max_types = N)`, the legacy `Object('json')`, and the SQL-standard
 multi-word aliases (`DOUBLE PRECISION`, `CHAR VARYING`, `INT SIGNED`, …).
 
+In `SimpleAggregateFunction(f, T)`, a bare function name such as `sum` becomes
+an `Identifier`. A name with scalar literal parameters such as
+`groupUniqArrayArray(2)` becomes a `Function`. The second argument is the
+stored data type `T`.
+
 **Deliberately not supported yet** (the parser returns a clear error):
 
-- `AggregateFunction` / `SimpleAggregateFunction` — needs the function-expression
-  parser the server reaches for here.
+- `AggregateFunction` states and general expressions in aggregate parameters
+  such as `groupUniqArrayArray(1 + 1)`.
 - the new `JSON(...)` object-argument syntax (`JSON(a.b UInt32, SKIP x)`). Bare
   `JSON` and legacy `Object('json')` parse fine.
 

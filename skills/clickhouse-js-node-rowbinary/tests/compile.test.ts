@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseDataType } from "@clickhouse/datatype-parser";
+import { makeNode, NodeKind, parseDataType } from "@clickhouse/datatype-parser";
 import { query } from "./clickhouse.js";
 import { Cursor } from "../src/readers/core.js";
 import { astToReader, RowBinaryTypeError } from "../src/readers/compile.js";
@@ -28,6 +28,23 @@ async function fold(type: string, expr: string): Promise<unknown> {
 describe("astToReader (AST -> Reader fold)", () => {
   it("folds a scalar type", async () => {
     expect(await fold("UInt32", "toUInt32(7)")).toEqual(7);
+  });
+
+  it("folds the stored type of a SimpleAggregateFunction AST", async () => {
+    // Exercise the fold independently of the installed parser's header support.
+    const ast = makeNode(NodeKind.DataType);
+    ast.name = "SimpleAggregateFunction";
+    ast.has_argument_list = true;
+    const fn = makeNode(NodeKind.Identifier);
+    fn.name = "sum";
+    ast.arguments.push(fn, parseDataType("UInt64").ast!);
+    const s = new Cursor(
+      await query(
+        "SELECT CAST(42 AS SimpleAggregateFunction(sum, UInt64)) FORMAT RowBinary",
+      ),
+    );
+    expect(astToReader(ast)(s)).toBe(42n);
+    expect(s.pos).toBe(s.buf.length);
   });
 
   it("folds Nullable into a null-flag reader", async () => {

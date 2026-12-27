@@ -5,6 +5,14 @@
 > `@clickhouse/client` 1.23.0) were previously recorded in the now-frozen
 > repository-wide [`CHANGELOG.md`](../../CHANGELOG.md).
 
+# 0.3.0
+
+## New features
+
+- Decode `SimpleAggregateFunction(f, T)` columns as `T` directly from `RowBinaryWithNamesAndTypes` headers with `@clickhouse/datatype-parser` 0.1.4 or later. ([#1440])
+
+[#1440]: https://github.com/ClickHouse/clickhouse-js/pull/1440
+
 # 0.2.1
 
 ## Migration Notes

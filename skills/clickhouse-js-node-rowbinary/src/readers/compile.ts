@@ -62,6 +62,7 @@ import {
   readQBit,
 } from "./composite.js";
 import { readLowCardinality } from "./lowCardinality.js";
+import { readSimpleAggregateFunction } from "./simpleAggregateFunction.js";
 import { readNested } from "./nested.js";
 import { readNothing } from "./nothing.js";
 import {
@@ -144,6 +145,9 @@ function dataTypeReader(node: Node): Reader<unknown> {
     // --- wrappers & composites (recurse into argument types) ---
     case "Nullable":
       return readNullable(astToReader(requireArg(node, 0)));
+    case "SimpleAggregateFunction":
+      // The function describes aggregation. Only the value of T is on the wire.
+      return readSimpleAggregateFunction(astToReader(requireArg(node, 1)));
     case "LowCardinality":
       // Transparent in RowBinary: just the inner type's reader.
       return readLowCardinality(astToReader(requireArg(node, 0)));

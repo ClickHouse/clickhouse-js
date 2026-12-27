@@ -57,6 +57,10 @@ CHAR VARYING
 INT SIGNED
 INT UNSIGNED
 
+# simple aggregate columns with bare and parameterized functions
+SimpleAggregateFunction(sum, UInt64)
+SimpleAggregateFunction(groupUniqArrayArray(2), Array(UInt64))
+
 # legacy object + dynamic
 Object('json')
 Dynamic
