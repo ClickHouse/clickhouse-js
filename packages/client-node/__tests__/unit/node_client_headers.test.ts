@@ -73,6 +73,50 @@ describe("[Node.js] Client", () => {
       assertSearchParams(callURL);
     });
 
+    it("keeps client headers when custom names differ only in case", async () => {
+      const client = createClient({
+        compression: { response: true },
+        http_headers: {
+          Authorization: "custom",
+          Connection: "custom",
+          "User-Agent": "custom",
+          "Accept-Encoding": "custom",
+        },
+      });
+      const promise = client.query({
+        query: "SELECT 42",
+        http_headers: {
+          authorization: "request",
+          connection: "request",
+          "user-agent": "request",
+          "accept-encoding": "request",
+          "X-Custom": "keep",
+        },
+      });
+      await emitResponseBody(clientRequest, "hi");
+      await promise;
+      expect(getRequestHeaders()).toEqual({
+        ...defaultHeaders,
+        "Accept-Encoding": "gzip",
+        "X-Custom": "keep",
+      });
+    });
+
+    it("keeps custom headers when the client does not set them", async () => {
+      const client = createClient({
+        set_basic_auth_header: false,
+        http_headers: {
+          authorization: "custom",
+          "accept-encoding": "identity",
+        },
+      });
+      await query(client);
+      expect(getRequestHeaders()).toMatchObject({
+        authorization: "custom",
+        "accept-encoding": "identity",
+      });
+    });
+
     it("should work without additional HTTP headers", async () => {
       const client = createClient({});
       await query(client);

@@ -450,45 +450,34 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
 
   protected defaultHeadersWithOverride(
     params?: ConnBaseQueryParams,
+    authorization?: string,
   ): Http.OutgoingHttpHeaders {
+    const clientHeaders =
+      authorization === undefined
+        ? this.defaultHeaders
+        : { ...this.defaultHeaders, Authorization: authorization };
+    const customHeaders = {
+      ...this.params.http_headers,
+      ...params?.http_headers,
+    };
     return {
-      // Custom HTTP headers from the client configuration
-      ...(this.params.http_headers ?? {}),
-      // Custom HTTP headers for this particular request; it will override the client configuration with the same keys
-      ...(params?.http_headers ?? {}),
-      // Includes the `Connection` + `User-Agent` headers which we do not allow to override
-      // An appropriate `Authorization` header might be added later
-      // It is not always required - see the TLS headers in `node_https_connection.ts`
-      ...this.defaultHeaders,
+      ...withoutHeader(customHeaders, ...Object.keys(clientHeaders)),
+      ...clientHeaders,
     };
   }
 
   protected buildRequestHeaders(
     params?: ConnBaseQueryParams,
   ): Http.OutgoingHttpHeaders {
-    const headers = this.defaultHeadersWithOverride(params);
+    let authorization: string | undefined;
     if (isJWTAuth(params?.auth)) {
-      return {
-        ...headers,
-        Authorization: `Bearer ${params.auth.access_token}`,
-      };
+      authorization = `Bearer ${params.auth.access_token}`;
+    } else if (this.params.set_basic_auth_header) {
+      authorization = isCredentialsAuth(params?.auth)
+        ? `Basic ${Buffer.from(`${params.auth.username}:${params.auth.password}`).toString("base64")}`
+        : this.defaultAuthHeader;
     }
-    if (this.params.set_basic_auth_header) {
-      if (isCredentialsAuth(params?.auth)) {
-        return {
-          ...headers,
-          Authorization: `Basic ${Buffer.from(`${params.auth.username}:${params.auth.password}`).toString("base64")}`,
-        };
-      } else {
-        return {
-          ...headers,
-          Authorization: this.defaultAuthHeader,
-        };
-      }
-    }
-    return {
-      ...headers,
-    };
+    return this.defaultHeadersWithOverride(params, authorization);
   }
 
   protected abstract createClientRequest(

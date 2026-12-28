@@ -27,6 +27,15 @@ describe("[Web] Client", () => {
       });
     });
 
+    it("sends a single Authorization value regardless of the custom header case", async () => {
+      const client = createClient({
+        http_headers: { authorization: "custom" },
+      });
+      await client.ping();
+      const headers = new Headers(getFetchRequestInit().headers);
+      expect(headers.get("Authorization")).toBe(defaultHeaders.Authorization);
+    });
+
     it("should work with no additional HTTP headers provided", async () => {
       const client = createClient({});
       await client.ping();
