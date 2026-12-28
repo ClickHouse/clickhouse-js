@@ -16,7 +16,7 @@ import {
 } from "./integers.js";
 import { readBool } from "./bool.js";
 import { readEnum8, readEnum16 } from "./enums.js";
-import { readFloat32, readFloat64 } from "./floats.js";
+import { readBFloat16, readFloat32, readFloat64 } from "./floats.js";
 import { readString, readFixedString } from "./strings.js";
 import { readUUID } from "./uuid.js";
 import { readIPv4, readIPv6 } from "./ip.js";
@@ -41,11 +41,13 @@ import {
   readArray,
   readMap,
   readNullable,
+  readQBit,
   readTuple,
   readTupleNamed,
   readVariant,
 } from "./composite.js";
 import { readJSON } from "./json.js";
+import { readTime, readTime64 } from "./time.js";
 
 /**
  * Read one `Dynamic` value. A `Dynamic` is SELF-DESCRIBING: every value is a
@@ -323,6 +325,24 @@ export function readDynamicType(state: Cursor): Reader<unknown> {
       const skipRegexps = readUVarint(state);
       for (let i = 0; i < skipRegexps; i++) readString(state);
       return readJSON;
+    }
+    // BFloat16 (0x31), Time (0x32): no header parameters.
+    case 0x31:
+      return readBFloat16;
+    case 0x32:
+      return readTime;
+    // Time64(P) (0x34): the header is the 1-byte precision.
+    case 0x34:
+      return readTime64(readUInt8(state));
+    // QBit (0x36 / 0x37): the header is the element type encoding, then the
+    // dimension (varuint); 0x37 adds a stride (varuint). The value is wire-identical
+    // to Array(element_type), so neither dimension nor stride is needed to decode.
+    case 0x36:
+    case 0x37: {
+      const readElement = readDynamicType(state);
+      readUVarint(state); // dimension
+      if (tag === 0x37) readUVarint(state); // stride
+      return readQBit(readElement);
     }
     default:
       throw new RangeError(
