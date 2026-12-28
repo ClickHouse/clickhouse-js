@@ -399,13 +399,17 @@ class Parser {
         else break;
       }
 
+      const argStart = this.pos;
       let arg: Node | null;
       if (type_name === "Dynamic") arg = this.parseEqualsArgument();
       else if (type_name === "Nested") arg = this.parseNameTypePair();
       else if (type_name === "Tuple") arg = this.parseNameTypePairOrType();
       else arg = this.parseGenericArgument();
 
-      if (!arg) break;
+      if (!arg) {
+        if (this.pos !== argStart) return false;
+        break;
+      }
 
       out.push(arg);
       ++arg_num;

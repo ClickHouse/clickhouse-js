@@ -157,4 +157,16 @@ describe("parseDataType", () => {
     expect(() => JSON.parse(out)).not.toThrow();
     expect(out).toContain('"value": 1e3');
   });
+
+  it("rejects partially consumed arguments in argument lists", () => {
+    for (const typeStr of [
+      "Enum8('a' = 1, 'b' =)",
+      "Enum8('a' = 1, 'b' = -)",
+      "Dynamic(max_types =)",
+      "Dynamic(max_types = -)",
+    ]) {
+      const r = parseDataType(typeStr);
+      expect(r.ok(), `expected ${typeStr} to be rejected`).toBe(false);
+    }
+  });
 });
