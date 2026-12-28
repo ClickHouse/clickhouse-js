@@ -15,6 +15,8 @@ describe("typeStringToReader rejects invalid Enum types (#1309)", () => {
     "Enum8('a' = 1, 'b' = '3')",
     "Enum16('a', 'b' = 3, 'c')",
     "Enum8('a' = 5, 'b' = 6, 'c')",
+    "Enum8('a' = 1, 'b' =)",
+    "Enum8('a' = 1, 'b' = -)",
   ])("rejects an element that is not 'name' = number or 'name': %s", (type) => {
     expect(() => typeStringToReader(type)).toThrow(RowBinaryTypeError);
   });
