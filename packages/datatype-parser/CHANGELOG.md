@@ -6,10 +6,15 @@
 
 # 0.1.4
 
+## Bug fixes
+
+- `parseDataType` now accepts hexadecimal (`x'61'`), binary (`b'01100001'`), and prefixed string literals, plus hexadecimal (`0x5`), binary (`0b101`), underscored (`1_0`), and explicitly signed (`+5`) integer literals in type names. ([#1390])
+
 ## Migration Notes
 
 - Node.js 20.x reached [end of life](https://endoflife.date/nodejs) on 2026-04-30 and is no longer supported. The `engines.node` floor was raised from `>=20` to `>=22`. Node.js 22.x, 24.x, and 26.x are supported and exercised in CI. ([#1124])
 
+[#1390]: https://github.com/ClickHouse/clickhouse-js/pull/1390
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
 # 0.1.3
