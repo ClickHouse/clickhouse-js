@@ -98,9 +98,11 @@ export function readTuple<T extends readonly unknown[]>(readers: {
 /**
  * Read a named `Tuple(name1 T1, ...)` into an object. The wire is identical to
  * an unnamed tuple — values back-to-back, no count or delimiter — so the
- * `readers` object's keys MUST be listed in the tuple's declared field order
- * (JS iterates string keys in insertion order), and each reader runs in that
- * order. Curried: pass the readers object, get a `Reader` of the result object.
+ * `readers` object's keys MUST follow the tuple's declared field order. JS
+ * keeps ordinary string keys in insertion order but sorts integer keys;
+ * schema compilation keeps the declared order separately. Each reader runs
+ * in the object's key order. Curried: pass the readers object, get a `Reader`
+ * of the result object.
  *
  * Reference shape; when generating code, MONOMORPHIZE — emit the inline object
  * literal instead of looping over entries:

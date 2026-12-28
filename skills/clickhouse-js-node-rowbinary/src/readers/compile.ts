@@ -57,12 +57,11 @@ import {
   readMap,
   readNullable,
   readTuple,
-  readTupleNamed,
   readVariant,
   readQBit,
 } from "./composite.js";
+import { readTupleNamedInOrder } from "./tupleOrder.js";
 import { readLowCardinality } from "./lowCardinality.js";
-import { readNested } from "./nested.js";
 import { readNothing } from "./nothing.js";
 import {
   readPoint,
@@ -215,7 +214,7 @@ function tupleReader(node: Node): Reader<unknown> {
   if (named) {
     const fields: Record<string, Reader<unknown>> = {};
     for (let i = 0; i < names.length; i++) fields[names[i]!] = readers[i]!;
-    return readTupleNamed(fields);
+    return readTupleNamedInOrder(fields, names);
   }
   return readTuple(readers);
 }
@@ -234,20 +233,22 @@ function variantReader(node: Node): Reader<unknown> {
 
 /**
  * Folds a `Nested(name Type, …)`: on the wire it IS `Array(Tuple(...))` with
- * the field names, so we compose {@link readNested} (= `readArray(readTupleNamed)`)
+ * the field names, so we compose an array of tuples in the declared order
  * over the `NameTypePair` children.
  */
 function nestedReader(node: Node): Reader<unknown> {
   const fields: Record<string, Reader<unknown>> = {};
+  const names: string[] = [];
   for (const child of node.arguments) {
     if (child.kind !== NodeKind.NameTypePair || child.data_type === null) {
       throw new RowBinaryTypeError(
         "malformed Nested(...): expected name/type pairs",
       );
     }
+    names.push(child.name);
     fields[child.name] = astToReader(child.data_type);
   }
-  return readNested(fields);
+  return readArray(readTupleNamedInOrder(fields, names));
 }
 
 /** Builds an enum's underlying-int -> name lookup from its `'name' = value` pairs. */
