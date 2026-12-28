@@ -185,14 +185,16 @@ export interface BaseClickHouseClientConfigOptions {
    * at the cost of a small fixed per-operation overhead)
    */
   tracer?: ClickHouseTracer;
-  /** When true, query() sends query_params as multipart/form-data parts
-   *  instead of URL query string entries. This avoids HTTP URL length limits
-   *  when query parameters contain large arrays (25K+ values).
+  /** When true, query(), command() and exec() send query_params as
+   *  multipart/form-data parts instead of URL query string entries. This avoids
+   *  HTTP URL length limits when query parameters contain large arrays (25K+ values).
    *  The SQL query is also moved into a multipart part named "query".
    *  All other URL search params (database, query_id, settings, etc.) remain in the URL.
+   *  An exec() with `values` and an insert() keep query_params in the URL,
+   *  because their request body is the data.
    *  @default false */
   use_multipart_params?: boolean;
-  /** When true, query() automatically sends query_params as multipart/form-data
+  /** When true, query(), command() and exec() automatically send query_params as multipart/form-data
    *  parts (see {@link use_multipart_params}) once their URL-encoded length
    *  exceeds a threshold (4096 characters), avoiding HTTP 414/400 errors from
    *  over-long URLs. Smaller parameter payloads remain in the URL query string.

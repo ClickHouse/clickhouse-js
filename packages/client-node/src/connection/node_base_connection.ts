@@ -190,29 +190,8 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
       this.params.compression.decompress_response,
     );
 
-    const queryParams = params.query_params;
-    const hasQueryParams =
-      queryParams !== undefined && Object.keys(queryParams).length > 0;
-    let useMultipart =
-      hasQueryParams &&
-      (params.use_multipart_params ?? this.params.use_multipart_params);
-    // In auto mode, serialize the params for the URL once with an early
-    // return: a null result means they exceed the URL budget and should be
-    // promoted to a multipart body; otherwise the entries are reused below.
-    let urlParamEntries: [string, string][] | undefined;
-    if (
-      hasQueryParams &&
-      !useMultipart &&
-      (params.use_multipart_params_auto ??
-        this.params.use_multipart_params_auto)
-    ) {
-      const entries = serializeQueryParamsForUrl(queryParams);
-      if (entries === null) {
-        useMultipart = true;
-      } else {
-        urlParamEntries = entries;
-      }
-    }
+    const { useMultipart, urlParamEntries } =
+      this.getQueryParamsTransport(params);
 
     const searchParams = toSearchParams({
       database: this.params.database,
@@ -242,16 +221,12 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
       FORMAT_HEADER_NAME,
     );
     if (useMultipart && params.query_params !== undefined) {
-      const boundary = `----clickhouse-js-${crypto.randomUUID()}`;
-      const parts: Record<string, string> = { query: params.query };
-      for (const [key, value] of Object.entries(params.query_params)) {
-        parts[`param_${key}`] = formatQueryParams({ value });
-      }
-      body = buildMultipartBody(parts, boundary);
-      headers = withMultipartContentType(
-        headers,
-        `multipart/form-data; boundary=${boundary}`,
+      const multipart = buildMultipartQueryBody(
+        params.query,
+        params.query_params,
       );
+      body = multipart.body;
+      headers = withMultipartContentType(headers, multipart.content_type);
     }
 
     try {
@@ -552,6 +527,37 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
     return `${op}: HTTP request error.`;
   }
 
+  /** Decides how the query_params of a request travel. With
+   *  `use_multipart_params`, or with `use_multipart_params_auto` when their
+   *  URL-encoded length exceeds the URL budget, they go in a
+   *  multipart/form-data body (`useMultipart`). Otherwise they go in the URL
+   *  as `param_*` entries. In auto mode, `urlParamEntries` holds the entries
+   *  that were serialized for the budget check, for reuse in the URL. */
+  private getQueryParamsTransport(params: ConnBaseQueryParams): {
+    useMultipart: boolean;
+    urlParamEntries: [string, string][] | undefined;
+  } {
+    const queryParams = params.query_params;
+    if (queryParams === undefined || Object.keys(queryParams).length === 0) {
+      return { useMultipart: false, urlParamEntries: undefined };
+    }
+    if (params.use_multipart_params ?? this.params.use_multipart_params) {
+      return { useMultipart: true, urlParamEntries: undefined };
+    }
+    if (
+      params.use_multipart_params_auto ??
+      this.params.use_multipart_params_auto
+    ) {
+      // Serialize the params for the URL once, with an early return:
+      // a null result means they exceed the URL budget.
+      const entries = serializeQueryParamsForUrl(queryParams);
+      return entries === null
+        ? { useMultipart: true, urlParamEntries: undefined }
+        : { useMultipart: false, urlParamEntries: entries };
+    }
+    return { useMultipart: false, urlParamEntries: undefined };
+  }
+
   private async runExec(
     params: RunExecParams,
   ): Promise<ConnExecResult<Stream.Readable>> {
@@ -562,16 +568,33 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
       params.clickhouse_settings,
       this.params.compression.decompress_response,
     );
+    // With a `values` stream, the stream is the request body, so the
+    // query_params stay in the URL.
+    const { useMultipart, urlParamEntries } = sendQueryInParams
+      ? { useMultipart: false, urlParamEntries: undefined }
+      : this.getQueryParamsTransport(params);
     const toSearchParamsOptions = {
       query: sendQueryInParams ? params.query : undefined,
       database: this.params.database,
-      query_params: params.query_params,
+      // When using multipart, query_params are sent in the multipart body
+      query_params: useMultipart ? undefined : params.query_params,
+      param_entries: urlParamEntries,
       session_id: params.session_id,
       role: params.role,
       clickhouse_settings,
       query_id,
     };
     const searchParams = toSearchParams(toSearchParamsOptions);
+    let body: string | Stream.Readable = params.values ?? params.query;
+    let headers = this.buildRequestHeaders(params);
+    if (useMultipart && params.query_params !== undefined) {
+      const multipart = buildMultipartQueryBody(
+        params.query,
+        params.query_params,
+      );
+      body = multipart.body;
+      headers = withMultipartContentType(headers, multipart.content_type);
+    }
     const { controller, controllerCleanup } = this.getAbortController(params);
     const tryDecompressResponseStream =
       params.op === "Exec"
@@ -588,15 +611,20 @@ export abstract class NodeBaseConnection implements Connection<Stream.Readable> 
           {
             method: "POST",
             url: transformUrl({ url: this.params.url, searchParams }),
-            body: sendQueryInParams ? params.values : params.query,
+            body,
             abort_signal: controller.signal,
             parse_summary: true,
-            request_compression: this.params.compression.compress_request,
+            // As in query(), a multipart body is sent uncompressed: ClickHouse
+            // 26.3 and earlier parse the form before they decompress the body,
+            // and reject a compressed one with "No boundary line found".
+            request_compression: useMultipart
+              ? undefined
+              : this.params.compression.compress_request,
             response_compression_codec:
               this.params.compression.decompress_response?.codec,
             try_decompress_response_stream: tryDecompressResponseStream,
             ignore_error_response: ignoreErrorResponse,
-            headers: this.buildRequestHeaders(params),
+            headers,
             query: params.query,
             query_id,
             log_writer,
@@ -656,6 +684,23 @@ interface LogRequestErrorParams {
    *  {@link ConnectionParams.dangerously_log_query_text} is enabled. */
   query: string | undefined;
   extra_args: Record<string, unknown>;
+}
+
+/** The multipart/form-data body that carries the statement in a `query` part
+ *  and each query parameter in a `param_<name>` part. */
+function buildMultipartQueryBody(
+  query: string,
+  query_params: Record<string, unknown>,
+): { body: string; content_type: string } {
+  const boundary = `----clickhouse-js-${crypto.randomUUID()}`;
+  const parts: Record<string, string> = { query };
+  for (const [key, value] of Object.entries(query_params)) {
+    parts[`param_${key}`] = formatQueryParams({ value });
+  }
+  return {
+    body: buildMultipartBody(parts, boundary),
+    content_type: `multipart/form-data; boundary=${boundary}`,
+  };
 }
 
 type RunExecParams = ConnBaseQueryParams & {
