@@ -82,21 +82,37 @@ describe("multipart query params in command() and exec()", () => {
   });
 
   const ids = [...Array(3000).keys()];
-  // Fails on the server unless it got every id.
-  const command =
-    "SELECT throwIf(length({ids:Array(UInt64)}) != {expected:UInt32}) FORMAT Null";
+  // The server also accepts these ids in the URL. For this reason, the SQL
+  // checks the Content-Type that the server received, and not only the ids.
+  const isMultipart =
+    "startsWith(getClientHTTPHeader('Content-Type'), 'multipart/form-data;')";
+  const clickhouse_settings = { allow_get_client_http_header: 1 } as const;
+  // Fails on the server unless it got a multipart body with every id.
+  const command = `
+    SELECT
+      throwIf(NOT ${isMultipart}, 'not a multipart body'),
+      throwIf(length({ids:Array(UInt64)}) != {expected:UInt32}, 'wrong number of ids')
+    FORMAT Null`;
 
   it("runs a command with large params when use_multipart_params is enabled", async () => {
     client = createTestClient({ use_multipart_params: true });
     await expect(
-      client.command({ query: command, query_params: { ids, expected: 3000 } }),
+      client.command({
+        query: command,
+        query_params: { ids, expected: 3000 },
+        clickhouse_settings,
+      }),
     ).resolves.toBeDefined();
   });
 
   it("runs a command with large params when use_multipart_params_auto is enabled", async () => {
     client = createTestClient({ use_multipart_params_auto: true });
     await expect(
-      client.command({ query: command, query_params: { ids, expected: 3000 } }),
+      client.command({
+        query: command,
+        query_params: { ids, expected: 3000 },
+        clickhouse_settings,
+      }),
     ).resolves.toBeDefined();
   });
 
@@ -106,25 +122,36 @@ describe("multipart query params in command() and exec()", () => {
       compression: { request: true },
     });
     await expect(
-      client.command({ query: command, query_params: { ids, expected: 3000 } }),
+      client.command({
+        query: command,
+        query_params: { ids, expected: 3000 },
+        clickhouse_settings,
+      }),
     ).resolves.toBeDefined();
   });
 
   it("reports the server error of a multipart command", async () => {
     client = createTestClient({ use_multipart_params_auto: true });
     await expect(
-      client.command({ query: command, query_params: { ids, expected: 1 } }),
-    ).rejects.toMatchObject({ type: "FUNCTION_THROW_IF_VALUE_IS_NON_ZERO" });
+      client.command({
+        query: command,
+        query_params: { ids, expected: 1 },
+        clickhouse_settings,
+      }),
+    ).rejects.toMatchObject({
+      type: "FUNCTION_THROW_IF_VALUE_IS_NON_ZERO",
+      message: expect.stringContaining("wrong number of ids"),
+    });
   });
 
   it("runs an exec with large params when use_multipart_params_auto is enabled", async () => {
     client = createTestClient({ use_multipart_params_auto: true });
     const { stream } = await client.exec({
-      query:
-        "SELECT count() FROM numbers(5000) WHERE number IN {ids:Array(UInt64)} FORMAT CSV",
+      query: `SELECT count(), ${isMultipart} FROM numbers(5000) WHERE number IN {ids:Array(UInt64)} FORMAT CSV`,
       query_params: { ids },
+      clickhouse_settings,
     });
-    expect(await readText(stream)).toBe("3000\n");
+    expect(await readText(stream)).toBe("3000,1\n");
   });
 });
 
