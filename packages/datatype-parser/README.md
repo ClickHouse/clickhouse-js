@@ -352,6 +352,10 @@ multi-word aliases (`DOUBLE PRECISION`, `CHAR VARYING`, `INT SIGNED`, …).
 - the new `JSON(...)` object-argument syntax (`JSON(a.b UInt32, SKIP x)`). Bare
   `JSON` and legacy `Object('json')` parse fine.
 
+In quoted literals and identifiers, `\xHH` contributes one byte. Consecutive
+hex escapes are decoded together as UTF-8. A byte sequence that is not valid
+UTF-8 fails to parse rather than replacing distinct labels with the same text.
+
 ## Tests
 
 ```bash
