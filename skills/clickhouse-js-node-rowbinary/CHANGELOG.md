@@ -13,6 +13,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- `typeStringToReader()`, `astToReader()` and `createTypeReaderCache()` now accept the short `Decimal` type names that the server accepts: `Decimal(P)` reads as `Decimal(P, 0)` and a bare `Decimal` as `Decimal(10, 0)`, also inside `Nullable`, `Array`, `Map` and `Tuple`. Before, they threw `RowBinaryTypeError` ("type Decimal is missing argument …"). ([#1292])
+
+[#1292]: https://github.com/ClickHouse/clickhouse-js/issues/1292
+
 # 0.2.0
 
 ## New features
