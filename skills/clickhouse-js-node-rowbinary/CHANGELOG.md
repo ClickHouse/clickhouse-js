@@ -13,6 +13,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- Reject type strings with extra arguments when compiling a reader: `Array(Int32, String)`, `Decimal(9, 2, 3)`, `Date(1)` and similar now throw `RowBinaryTypeError` instead of silently folding to the reader of another type. `Time(P)` now folds to the `Time64(P)` reader, matching the server. ([#1289])
+
+[#1289]: https://github.com/ClickHouse/clickhouse-js/pull/1289
+
 # 0.2.0
 
 ## New features

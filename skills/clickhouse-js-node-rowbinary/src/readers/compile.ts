@@ -143,17 +143,22 @@ function dataTypeReader(node: Node): Reader<unknown> {
   switch (node.name) {
     // --- wrappers & composites (recurse into argument types) ---
     case "Nullable":
+      requireArgCount(node, 1, 1);
       return readNullable(astToReader(requireArg(node, 0)));
     case "LowCardinality":
+      requireArgCount(node, 1, 1);
       // Transparent in RowBinary: just the inner type's reader.
       return readLowCardinality(astToReader(requireArg(node, 0)));
     case "Array":
+      requireArgCount(node, 1, 1);
       return readArray(astToReader(requireArg(node, 0)));
     case "QBit":
+      requireArgCount(node, 2, 2);
       // QBit(element_type, dimension): wire-identical to Array(element_type);
       // the dimension (arg 1) is metadata, not in the value stream.
       return readQBit(astToReader(requireArg(node, 0)));
     case "Map":
+      requireArgCount(node, 2, 2);
       return readMap(
         astToReader(requireArg(node, 0)),
         astToReader(requireArg(node, 1)),
@@ -165,27 +170,40 @@ function dataTypeReader(node: Node): Reader<unknown> {
 
     // --- parameterized scalars ---
     case "FixedString":
+      requireArgCount(node, 1, 1);
       return readFixedString(literalInt(requireArg(node, 0)));
     case "DateTime":
     case "DateTime32":
+      requireArgCount(node, 0, 1);
       // An optional timezone argument is metadata; the value wire is the same.
       return readDateTime;
     case "DateTime64":
+      requireArgCount(node, 0, 2);
       // DateTime64(P [, 'tz']); default precision 3 if somehow omitted.
       return readDateTime64(
         node.arguments.length > 0 ? literalInt(node.arguments[0]!) : 3,
       );
+    case "Time":
+      if (node.arguments.length === 0) return readTime;
+      requireArgCount(node, 1, 1);
+      return readTime64(literalInt(requireArg(node, 0)));
     case "Time64":
+      requireArgCount(node, 1, 1);
       return readTime64(literalInt(requireArg(node, 0)));
     case "Decimal":
+      requireArgCount(node, 2, 2);
       return decimalReader(node);
     case "Decimal32":
+      requireArgCount(node, 1, 1);
       return readDecimal32(literalInt(requireArg(node, 0)));
     case "Decimal64":
+      requireArgCount(node, 1, 1);
       return readDecimal64(literalInt(requireArg(node, 0)));
     case "Decimal128":
+      requireArgCount(node, 1, 1);
       return readDecimal128(literalInt(requireArg(node, 0)));
     case "Decimal256":
+      requireArgCount(node, 1, 1);
       return readDecimal256(literalInt(requireArg(node, 0)));
     // A bare `Enum8`/`Enum16` (no explicit values — only reachable from a
     // hand-written type string) has no names to resolve, so the reader falls
@@ -198,9 +216,17 @@ function dataTypeReader(node: Node): Reader<unknown> {
     default: {
       // Interval<Unit> (IntervalSecond, IntervalDay, …): all decode to the
       // signed Int64 count; the unit lives in the type name, not the wire.
-      if (node.name.startsWith("Interval")) return readInterval;
+      if (node.name.startsWith("Interval")) {
+        requireArgCount(node, 0, 0);
+        return readInterval;
+      }
       const leaf = NULLARY[node.name];
-      if (leaf !== undefined) return leaf;
+      if (leaf !== undefined) {
+        if (node.name !== "JSON" && node.name !== "Dynamic") {
+          requireArgCount(node, 0, 0);
+        }
+        return leaf;
+      }
       throw new RowBinaryTypeError(`unsupported RowBinary type: ${node.name}`);
     }
   }
@@ -291,7 +317,6 @@ const NULLARY: Record<string, Reader<unknown>> = {
   IPv6: readIPv6,
   Date: readDate,
   Date32: readDate32,
-  Time: readTime,
   Nothing: readNothing,
   // Geo types.
   Point: readPoint,
@@ -315,6 +340,16 @@ function requireArg(node: Node, index: number): Node {
     );
   }
   return arg;
+}
+
+function requireArgCount(node: Node, min: number, max: number): void {
+  const count = node.arguments.length;
+  if (count < min || count > max) {
+    const expected = min === max ? `${min}` : `${min} to ${max}`;
+    throw new RowBinaryTypeError(
+      `type ${node.name} expects ${expected} argument(s), got ${count}`,
+    );
+  }
 }
 
 /** Reads an integer out of a `Literal` argument node (e.g. the N in FixedString(N)). */
