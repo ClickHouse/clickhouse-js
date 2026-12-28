@@ -424,6 +424,7 @@ export function mergeConfigs(
   configFromURL: BaseClickHouseClientConfigOptions,
   logger: Logger,
 ): BaseClickHouseClientConfigOptions {
+  const copied = new WeakSet<object>();
   function deepMerge(
     base: Record<string, any>,
     fromURL: Record<string, any>,
@@ -435,8 +436,10 @@ export function mergeConfigs(
       } else {
         let baseAtPath: Record<string, any> = base;
         for (const key of path) {
-          if (baseAtPath[key] === undefined) {
-            baseAtPath[key] = {};
+          if (!copied.has(baseAtPath[key])) {
+            // Track destinations, so caller aliases in other paths stay separate.
+            baseAtPath[key] = { ...baseAtPath[key] };
+            copied.add(baseAtPath[key]);
           }
           baseAtPath = baseAtPath[key];
         }
