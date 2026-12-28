@@ -13,6 +13,12 @@
 
 [#1124]: https://github.com/ClickHouse/clickhouse-js/pull/1124
 
+## Bug fixes
+
+- `typeStringToReader()`, `astToReader()` and `createTypeReaderCache()` now read `DateTime(P [, 'tz'])` and `Time(P)` with a precision P > 0 as `DateTime64(P [, 'tz'])` and `Time64(P)`, as the server does, also inside `Nullable`, `Array`, `Map` and `Tuple`. Before, they used the 4-byte `DateTime` / `Time` reader, so the value was wrong and the rest of the stream lost its alignment with no error. `DateTime(0)`, `DateTime('tz')` and `Time(0)` still read as `DateTime` / `Time`. ([#1290])
+
+[#1290]: https://github.com/ClickHouse/clickhouse-js/issues/1290
+
 # 0.2.0
 
 ## New features

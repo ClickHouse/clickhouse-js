@@ -248,6 +248,58 @@ describe("decimals (width chosen by precision)", () => {
   });
 });
 
+describe("typeStringToReader: DateTime(P) / Time(P) (as the server reads them)", () => {
+  it("DateTime(3, 'UTC') reads as DateTime64(3, 'UTC')", async () => {
+    const s = await rowBinary(
+      "toDateTime64('2020-01-02 03:04:05.123', 3, 'UTC')",
+    );
+    expect(typeStringToReader("DateTime(3, 'UTC')")(s)).toEqual(
+      typeStringToReader("DateTime64(3, 'UTC')")(
+        await rowBinary("toDateTime64('2020-01-02 03:04:05.123', 3, 'UTC')"),
+      ),
+    );
+    expect(s.pos).toBe(s.buf.length);
+  });
+
+  it("Nullable(DateTime(6)) and Array(DateTime(3)) recurse into the 64-bit reader", async () => {
+    const n = await rowBinary(
+      "CAST(toDateTime64('2020-01-02 03:04:05.123456', 6, 'UTC') AS Nullable(DateTime64(6, 'UTC')))",
+    );
+    typeStringToReader("Nullable(DateTime(6))")(n);
+    expect(n.pos).toBe(n.buf.length);
+
+    const a = await rowBinary(
+      "[toDateTime64('2020-01-02 03:04:05.123', 3, 'UTC'), toDateTime64('2021-01-02 03:04:05.456', 3, 'UTC')]",
+    );
+    expect(typeStringToReader("Array(DateTime(3))")(a)).toHaveLength(2);
+    expect(a.pos).toBe(a.buf.length);
+  });
+
+  it("DateTime(0) and DateTime('UTC') stay DateTime (4 bytes)", async () => {
+    const z = await rowBinary("toDateTime('2020-01-02 03:04:05', 'UTC')");
+    typeStringToReader("DateTime(0)")(z);
+    expect(z.pos).toBe(4);
+
+    const tz = await rowBinary("toDateTime('2020-01-02 03:04:05', 'UTC')");
+    typeStringToReader("DateTime('UTC')")(tz);
+    expect(tz.pos).toBe(4);
+  });
+
+  it("Time(1) reads as Time64(1); Time(0) stays Time", async () => {
+    const s = await rowBinary("CAST('00:00:01.5' AS Time64(1))");
+    expect(typeStringToReader("Time(1)")(s)).toEqual(
+      typeStringToReader("Time64(1)")(
+        await rowBinary("CAST('00:00:01.5' AS Time64(1))"),
+      ),
+    );
+    expect(s.pos).toBe(s.buf.length);
+
+    const z = await rowBinary("CAST('00:00:01' AS Time)");
+    typeStringToReader("Time(0)")(z);
+    expect(z.pos).toBe(z.buf.length);
+  });
+});
+
 describe("enums (resolve to the value's name)", () => {
   it("Enum8", async () => {
     expect(
