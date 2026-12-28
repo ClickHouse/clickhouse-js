@@ -8,6 +8,7 @@ import {
   writeLineString,
   writePolygon,
   writeMultiLineString,
+  writeMultiPoint,
   writeMultiPolygon,
   writeGeometry,
 } from "../src/writers/geo.js";
@@ -60,6 +61,17 @@ describe("geo writers", () => {
         "SELECT CAST([[(0, 0), (1, 2)], [(3, 4)]] AS MultiLineString) FORMAT RowBinary",
       ),
     ));
+  it("encodes a MultiPoint", async () =>
+    expect(
+      encode(writeMultiPoint, [
+        [3, 4],
+        [5, 6],
+      ]),
+    ).toEqual(
+      await query(
+        "SELECT CAST([(3, 4), (5, 6)] AS MultiPoint) FORMAT RowBinary",
+      ),
+    ));
   it("encodes a MultiPolygon", async () =>
     expect(encode(writeMultiPolygon, [polygon])).toEqual(
       await query(
@@ -87,12 +99,26 @@ describe("writeGeometry", () => {
         "SELECT CAST(CAST([[(0, 0), (1, 0), (1, 1)]] AS Polygon) AS Geometry) SETTINGS allow_suspicious_variant_types = 1 FORMAT RowBinary",
       ),
     ));
+  it("encodes a MultiPoint (discriminant 6)", async () =>
+    expect(
+      encode(writeGeometry, [
+        6,
+        [
+          [3, 4],
+          [5, 6],
+        ],
+      ]),
+    ).toEqual(
+      await query(
+        "SELECT CAST(CAST([(3, 4), (5, 6)] AS MultiPoint) AS Geometry) SETTINGS allow_suspicious_variant_types = 1 FORMAT RowBinary",
+      ),
+    ));
   it("encodes NULL as a single 0xFF byte", () =>
     expect([...encode(writeGeometry, null)]).toEqual([0xff]));
 
   it("throws on an unknown discriminant without writing the byte", () => {
     const sink = new Sink(Buffer.allocUnsafe(16));
-    expect(() => writeGeometry(sink, [6, [1, 2]])).toThrow(RangeError);
+    expect(() => writeGeometry(sink, [7, [1, 2]])).toThrow(RangeError);
     // The discriminant is validated before the byte is written, so a rejected
     // value leaves no partial payload behind.
     expect(sink.bytes().length).toBe(0);

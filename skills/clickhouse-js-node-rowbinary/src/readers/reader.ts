@@ -16,7 +16,7 @@
  * - datetime / time / interval
  * - composite — readArray/Map/Tuple/TupleNamed/Nullable/Variant/QBit
  * - rows      — readRows
- * - geo       — Point, readPoint/Ring/LineString/Polygon/MultiLineString/MultiPolygon/Geometry
+ * - geo       — Point, readPoint/Ring/LineString/Polygon/MultiLineString/MultiPoint/MultiPolygon/Geometry
  * - dynamic   — readDynamic, readDynamicType
  * - json      — readJSON
  * - stream    — streamRowBatches, coalesceChunks

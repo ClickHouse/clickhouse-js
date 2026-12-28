@@ -314,6 +314,14 @@ describe("geo", () => {
       ],
     ]);
   });
+  it("MultiPoint", async () => {
+    expect(
+      await value("SELECT CAST([(3, 4), (5, 6)] AS MultiPoint) AS v"),
+    ).toEqual([
+      [3, 4],
+      [5, 6],
+    ]);
+  });
   it("MultiPolygon", async () => {
     expect(
       await value(

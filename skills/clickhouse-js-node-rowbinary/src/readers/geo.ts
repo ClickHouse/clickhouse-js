@@ -47,6 +47,11 @@ export function readLineString(state: Cursor): Point[] {
   return out;
 }
 
+/** Read a `MultiPoint`: `Array(Point)` (identical wire to a `Ring`). */
+export function readMultiPoint(state: Cursor): Point[] {
+  return readRing(state);
+}
+
 /** Read a `Polygon`: `Array(Ring)` — the outer ring first, then any holes. */
 export function readPolygon(state: Cursor): Point[][] {
   const n = readUVarint(state);
@@ -72,11 +77,13 @@ export function readMultiPolygon(state: Cursor): Point[][][] {
 }
 
 /**
- * Read a `Geometry`: a named `Variant` over the six geo types. This is the
+ * Read a `Geometry`: a named `Variant` over the seven geo types. This is the
  * MONOMORPHIZED form of `readVariant` for a concrete variant — a switch over the
  * discriminant with each branch inlined, no reader array. The alternatives,
  * sorted by type name (so in discriminant order), are LineString(0),
  * MultiLineString(1), MultiPolygon(2), Point(3), Polygon(4), Ring(5); 0xFF is NULL.
+ * MultiPoint (ClickHouse 26.8+) was appended at the end as 6, so the others keep
+ * their discriminants.
  *
  * NOTE: the value shapes overlap — LineString and Ring are both `Point[]`,
  * MultiLineString and Polygon both `Point[][]` — so the value alone does not say
@@ -99,6 +106,8 @@ export function readGeometry(
       return readPolygon(state);
     case 5:
       return readRing(state);
+    case 6:
+      return readMultiPoint(state);
     case 0xff:
       return null;
     default:
