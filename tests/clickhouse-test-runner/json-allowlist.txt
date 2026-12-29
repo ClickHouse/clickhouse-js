@@ -6,8 +6,8 @@
 #   # <test>  # [<id>]                known failure of group <id> (see the end
 #                                     of this file); it does not run
 #
-# Running: 10188.
-# Known failures: 708 in 9 groups.
+# Running: 10086.
+# Known failures: 714 in 9 groups.
 
 00001_select_1
 00002_system_numbers
@@ -949,7 +949,6 @@
 01010_pm_join_all_join_bug
 01010_pmj_on_disk
 01010_pmj_one_row_blocks
-01010_pmj_right_table_memory_limits
 01010_pmj_skip_blocks
 01011_group_uniq_array_memsan
 01012_reset_running_accumulate
@@ -1088,7 +1087,6 @@
 01073_grant_and_revoke
 01073_show_tables_not_like
 01074_h3_range_check
-01074_partial_revokes
 01075_allowed_client_hosts
 01075_in_arrays_enmk
 01076_array_join_prewhere_const_folding
@@ -1125,7 +1123,6 @@
 01089_alter_settings_old_format
 01090_fixed_string_bit_ops
 01091_insert_with_default_json
-01092_memory_profiler
 01093_cyclic_defaults_filimonov
 01095_tpch_like_smoke
 01096_array_reduce_in_ranges
@@ -1231,7 +1228,6 @@
 01247_least_greatest_filimonov
 01247_some_msan_crashs_from_22517
 01248_least_greatest_mixed_const
-01249_bad_arguments_for_bloom_filter
 01250_fixed_string_comparison
 01251_dict_is_in_infinite_loop
 01251_string_comparison
@@ -2155,7 +2151,6 @@
 01902_self_aliases_in_columns
 01902_table_function_merge_db_params
 01904_dictionary_default_nullable_type
-01906_bigint_accurate_cast_ubsan
 01906_h3_to_geo
 01906_lc_in_bug
 01906_partition_by_multiply_by_zero
@@ -2422,7 +2417,6 @@
 02151_lc_prefetch
 02151_replace_regexp_all_empty_match_alternative
 02152_bool_type
-02152_count_distinct_optimization
 02152_csv_tuple
 02152_dictionary_date32_type
 02152_short_circuit_throw_if
@@ -2439,7 +2433,6 @@
 02156_minus_op_with_datatime64
 02156_storage_merge_prewhere_not_ready_set_bug
 02157_line_as_string_output_format
-02158_interval_length_sum
 02158_proportions_ztest
 02158_ztest
 02159_left_right
@@ -3096,7 +3089,6 @@
 02461_join_lc_issue_42380
 02461_mullable_pk_monotonicity_bug
 02461_prewhere_row_level_policy_lightweight_delete
-02461_welch_t_test_fuzz
 02462_distributions
 02462_match_regexp_pk
 02462_number_to_datetype
@@ -3535,7 +3527,6 @@
 02733_distinct
 02733_fix_distinct_in_order_bug_49622
 02733_sparse_columns_reload
-02734_big_int_from_float_ubsan
 02734_optimize_group_by
 02734_sparse_columns_mutation
 02734_sparse_columns_short_circuit
@@ -3879,7 +3870,6 @@
 02931_alter_materialized_view_query_inconsistent
 02931_rewrite_sum_column_and_constant
 02931_ubsan_error_arena_aligned_alloc
-02932_analyzer_rewrite_sum_column_and_constant
 02932_apply_deleted_mask
 02932_idna
 02932_lwd_and_mutations
@@ -4035,7 +4025,6 @@
 03000_virtual_columns_in_prewhere
 03001_analyzer_nullable_nothing
 03001_block_offset_column
-03001_block_offset_column_2
 03001_consider_lwd_when_merge
 03001_data_version_column
 03002_analyzer_prewhere
@@ -4523,9 +4512,7 @@
 03221_create_if_not_exists_setting
 03221_incomplete_utf8_sequence
 03221_key_condition_bug
-03221_merge_profile_events
 03221_refreshable_matview_progress
-03222_create_timeseries_table
 03222_date_time_inference
 03222_ignore_nulls_query_tree_elimination
 03222_json_empty_as_default
@@ -4550,7 +4537,6 @@
 03228_param_view_metadata_columns
 03228_url_engine_response_headers
 03228_variant_permutation_issue
-03229_empty_tuple_in_array
 03229_json_structure_comparison
 03229_query_condition_cache_bug83262
 03229_query_condition_cache_cte_constant_folding
@@ -4706,7 +4692,6 @@
 03272_prewarm_mark_cache_add_column
 03273_better_json_subcolumns_parsing
 03273_dynamic_pretty_json_serialization
-03273_group_by_in_order_still_used_when_group_by_key_doesnt_match_order_by_key
 03273_primary_index_cache
 03273_primary_index_cache_low_cardinality
 03273_select_from_explain_ast_non_select
@@ -4734,13 +4719,10 @@
 03276_parquet_output_compression_level
 03276_subcolumns_in_skipping_indexes
 03277_dead_letter_queue_unsupported
-03277_join_adaptive_spill
-03277_join_adaptive_spill_oom
 03277_logging_elapsed_ns
 03278_dateTime64_in_dateTime64_bug
 03278_enum_in_unknown_value
 03278_enum_string_functions
-03279_array_normalized_gini
 03279_join_choose_build_table
 03279_join_choose_build_table_auto_statistics
 03279_join_choose_build_table_statistics
@@ -4830,7 +4812,6 @@
 03312_system_errors_last_error
 03313_case_insensitive_json_type_declaration
 03313_h3togeo_result_order
-03313_unique_key_mutation_guard
 03314_analyzer_resolve_in_parent_scope
 03314_analyzer_resolve_in_parent_scope_2
 03314_analyzer_resolve_in_parent_scope_3
@@ -5554,7 +5535,6 @@
 03710_array_join_in_map_bug
 03710_empty_tuple_lhs_in_function
 03710_midpoint_jit
-03710_pr_join_with_mv
 03710_tuple_inside_nullable_function_tuple_element
 03711_read_in_order_through_join
 03711_top_k_by_skip_index
@@ -5720,13 +5700,11 @@
 03760_primes
 03760_split_join_filter
 03761_convert_outer_to_inner_join_keeps_header
-03761_count_distinct_optimization_window
 03761_inconsistent_ast_formatting
 03761_join_using_empty_list
 03761_lazy_materialization_split_expr
 03761_log_with_string_size
 03762_analyzer_convert_any_outer_to_inner_with_injective_function
-03762_count_distinct_optimization_multiple_columns
 03762_has_in_function_key_condition_deterministic_function_chain_explain
 03762_mutation_of_columns_in_wide_part_with_new_type_serialization_version
 03762_parquet_cast_to_json
@@ -6170,7 +6148,6 @@
 04007_pipeline_stuck_ping_pong_deadlock
 04007_remove_unused_columns_join_header_mismatch
 04007_skip_empty_columns_mutations
-04008_count_distinct_optimization_with_qualify
 04008_log_engine_nested_subcolumn_cache
 04008_skip_empty_columns_lifecycle
 04009_cross_join_inner_join_using
@@ -6254,7 +6231,6 @@
 04032_nested_function_preserves_lowcardinality
 04032_query_tree_pass_order
 04033_commit_order_projection_replacing_merge
-04033_dynamic_disk_allow_from_env
 04033_empty_string_pk_monotonicity
 04033_ephemeral_column_conflicts_with_virtual
 04033_except_transformer_with_alias
@@ -6571,7 +6547,6 @@
 04075_analyzer_inline_view_subcolumns
 04075_array_join_using_compatibility_setting
 04075_buffer_virtual_column_table
-04075_delta_lake_snapshot_version_without_kernel
 04075_join_reorder_outer_join_filter_pushdown
 04075_memory_userspace_pagecache_metrics
 04075_right_any_join_incorrect
@@ -6823,12 +6798,10 @@
 04149_minmax_block_number_partition_filtering
 04149_msan_join_optimizer_non_deterministic_filter
 04150_generate_random_types_coverage
-04158_unique_key_optimize_rejected
 04159_unique_key_ttl_rejected
 04160_unique_key_backup_rejected
 04161_geometry_constant_folding_variant_discriminator
 04161_null_subcolumn_after_metadata_only_nullable_alter
-04161_unique_key_insert_duplicate
 04165_skip_index_stale_type_after_alter
 04200_fix_time64_scale_conversion
 04201_action_name_lowcardinality_args
@@ -6880,7 +6853,6 @@
 04202_move_partition_to_table_too_many_parts
 04202_offset_with_scalar_subquery
 04202_parsedatetime_or_null_zero_post_instruction_errors
-04202_percent_rank_invalid_frame
 04202_projection_prewhere_materialize
 04202_prometheus_query_datetime64_nanosecond_modern_timestamp
 04202_regexp_position
@@ -7036,7 +7008,6 @@
 04241_date32_week_overflow
 04241_date_part_as_extract
 04241_format_query_from_json_required_fields
-04241_get_server_setting_live_values
 04241_inconsistent_ast_codec_tuple_paren_round_trip_1941_1bfa
 04241_join_runtime_filter_shared_fixed_hash_table
 04241_parameterized_view_used_twice
@@ -7081,7 +7052,6 @@
 04258_set_skip_index_float_where_issue_105355
 04258_text_index_lazy_intersect_heap
 04259_case_with_expression_null_equals_null_101262
-04259_count_distinct_optimization_nullable
 04259_cte_subquery_dot_column_leak
 04259_dictgetordefault_nullable_default_short_circuit
 04259_interpolate_with_fill_limit_by
@@ -7259,7 +7229,6 @@
 04312_in_order_optimizations_with_collation
 04312_limit_with_ties_collation
 04312_partition_constants_folding_eval_error
-04312_reverse_key_obsolete_setting
 04312_text_index_lazy_segment_cache_reuse
 04313_limit_by_sorted_prefix_key
 04313_partition_constants_folding_column_name_collisions
@@ -7405,7 +7374,6 @@
 04332_summing_merge_tree_tuple_leaf_column_name_collision
 04333_coalescing_merge_tree_key_tuple_element
 04333_key_condition_multi_atom_curves_polygon
-04334_cascades_paste_join
 04334_key_condition_multi_atom_partition_pruning
 04334_tuple_element_aggregation_alter_validation
 04335_analyzer_identifier_cache_clone_on_retrieval
@@ -7474,7 +7442,6 @@
 04340_set_index_row_policy_const_folded_function
 04341_analyzer_identifier_cache_shared_expression_mutation
 04341_broken_mutation_part_log_flush
-04341_cascades_constant_in_no_subquery
 04341_distributed_plan_join_function_key_type_mismatch
 04341_dynamic_mutation_variant_discr_streams
 04341_group_format_sparse
@@ -7562,7 +7529,6 @@
 04401_columns_transformer_alias_on_asterisk
 04401_date32_zerotransform_monotonicity_pruning
 04401_datetime64_range_hashed_dictionary
-04401_detect_charset_language_large_input_ubsan
 04401_formatDateTime_out_of_range_date32
 04401_format_single_cte_consistent_indent
 04401_geojson_ignored_members
@@ -7586,7 +7552,6 @@
 04401_trim_left_unchanged_fast_path
 04401_update_nonexistent_column_error
 04402_ast_json_view_targets_duplicate_kind
-04402_cascades_task_budget_exceeded
 04402_datetime64_extended_range_review_fixes
 04402_geojson_output_format
 04402_ip_trie_dict_get_single_key_no_tuple
@@ -7811,12 +7776,10 @@
 04498_redundant_comparisons_date_datetime_truncation
 04498_sample_ratio_exponent_overflow
 04498_tostartof_hour_interval_extreme_overflow
-04499_cascades_nondeterministic_single_node
 04499_key_condition_bare_key_column_multi_atom
 04499_redundant_comparisons_lossy_conversions
 04499_toStartOfInterval_floor
 04499_tostartof_minute_interval_extreme_overflow
-04500_cascades_sort_size_limits
 04500_index_hint_nothing_argument_type
 04500_key_condition_multi_atom_deterministic_alongside_direct
 04500_optimize_or_like_chain_non_utf8
@@ -7832,7 +7795,6 @@
 04501_group_by_ttl_infinite_rollup
 04501_inner_join_key_column_not_ambiguous
 04501_key_condition_null_containing_constant
-04501_mutation_materialize_block_number_offset
 04501_qbit_cast_between_params
 04501_qbit_distance_transposed_nullable_partial_reads
 04501_qbit_distance_transposed_truncate_reference
@@ -7882,7 +7844,6 @@
 04507_parallel_single_level_merge_group_by_limit
 04507_sparsity_count_expression_semantics
 04507_storage_join_right_direct_read
-04507_view_orderby_expression_no_pushdown
 04508_connection_reconnect_on_stale
 04508_construction_settings_default_reset_in_view
 04508_function_conv_fixedstring
@@ -7964,7 +7925,6 @@
 04513_cascades_two_phase_aggregation_bucket_order
 04513_every_data_type_must_have_documentation
 04513_lwu_merge_on_key_combine_patches
-04513_orc_fast_decoder_obsolete_setting
 04513_pco_codec_gating
 04513_pg_catalog_compatibility_functions
 04513_prewhere_map_subcolumn_read_cost
@@ -7976,7 +7936,6 @@
 04515_every_server_setting_must_have_documentation
 04515_orc_native_union_bool_targets
 04516_every_compression_codec_must_have_documentation
-04516_ie_join_duckdb_countzeros
 04516_join_order_estimation_pruned_parts
 04516_join_reorder_duplicate_names_merge_expression
 04516_parallel_full_sorting_merge_join_nested_read_in_order
@@ -7984,40 +7943,24 @@
 04516_recursive_cte_union_seed
 04517_every_aggregate_function_combinator_must_have_documentation
 04517_explain_syntax_single_record
-04517_ie_join_duckdb_predicate_expressions
 04517_lazy_final_join_with_statistics
 04517_parallel_full_sorting_merge_join_nested_pk_range_sharding
 04518_every_data_skipping_index_type_must_have_documentation
-04518_group_by_all_tuple_order_by
-04518_ie_join_duckdb_events
 04518_type_pair_matrix_comparison_integer_left
 04519_every_dictionary_layout_must_have_documentation
-04519_ie_join_duckdb_minimal_overlap
 04520_every_dictionary_source_must_have_documentation
-04520_ie_join_duckdb_projection
 04521_every_disk_type_must_have_documentation
-04521_ie_join_duckdb_timestamps
 04522_every_function_must_have_documentation
-04522_ie_join_duckdb_unsupported_shapes
 04523_every_table_function_must_have_documentation
 04524_create_as_select_temp_cleanup_size_guard
 04524_every_table_engine_must_have_documentation
-04524_ie_join_read_in_order
 04527_cast_resolver_expired_context
-04528_ie_join_outer_default_padding
-04529_ie_join_outer_vs_oracle
-04530_ie_join_duckdb_semi_anti_ranges
-04532_ie_join_right_semi_anti_swap
-04535_ie_join_band_join
-04536_ie_join_operators_vs_oracle
 04537_aggregation_in_order_serialized_keys
-04537_ie_join_edge_cases
 04537_valid_for_interval
 04538_datetime64_zerotransform_monotonicity_pruning
 04538_delta_codec_decode_roundtrip
 04538_eval_construction_settings
 04538_final_read_in_order_limit_no_layers
-04538_ie_join_duckdb_east_west
 04538_join_use_nulls_full_outer_to_inner
 04538_lwu_alter_sorting_key_column_type
 04538_lwu_nested_multi_subcolumn_validation
@@ -8027,23 +7970,17 @@
 04538_session_query_ids
 04539_arithmetic_context_free_execution
 04539_enum_string_search_dictionary
-04539_ie_join_duckdb_basic
 04539_lazy_final_read_in_order_limit_disabled
 04539_projection_reject_storage_settings
 04539_tonullable_monotonicity_pruning
 04539_uniq_combined_fixed_string_no_key
 04540_correlated_subquery_cnf_column_count
 04540_enum_search_hastokenornull_nullmap_expand
-04540_ie_join_duckdb_null_keys
 04540_lazy_materialization_final_limit_no_order
 04540_packed_part_long_filename_consistency
 04540_read_wkt_point_empty
-04541_ie_join_duckdb_union_inputs
 04542_create_if_not_exists_as_select_skips_create_only_validation
-04542_ie_join_float_nan_inf
-04543_ie_join_outer_empty_input
 04544_array_min_max_nan_zero_bit_pattern
-04544_ie_join_detection_negatives
 04545_add_days_fixed_offset_time64
 04545_asof_join_constant_condition
 04545_base64_decode_padding_leniency
@@ -8060,7 +7997,6 @@
 04545_group_bitwise_batch_single_place
 04545_group_by_all_rollup_use_nulls
 04545_group_by_use_nulls_grouping_sets_const_fold_equals
-04545_ie_join_low_cardinality
 04545_join_on_uint8_condition_not_boolean
 04545_naive_bayes_ngrams_special_columns
 04545_negative_limit_distinct
@@ -8080,7 +8016,6 @@
 04546_constant_join_replicated_right_column
 04546_constant_join_shrink_stored_blocks
 04546_constant_join_spill_non_joined
-04546_ie_join_type_extremes
 04546_map_element_duplicate_keys_first_match
 04546_naive_bayes_ngrams_start_token_only
 04546_qbit_subcolumn_missing_column_default
@@ -8088,30 +8023,19 @@
 04546_text_index_merge_fsync
 04546_ttl_delete_where_recalc_after_update
 04547_create_as_select_destination_not_visible_during_populate
-04547_ie_join_size_limits
 04547_partial_merge_join_multikey_track
 04547_read_wkt_point_measure_valid
 04548_compact_multi_codec_dedup
 04548_distributed_plan_window_parametric_aggregate
 04548_part_storage_type_column
 04549_array_comparison_bigger_types_nullable
-04549_ie_join_residual_outer_vs_oracle
 04549_lowcardinality_shared_dictionary_ownership_validator
 04549_text_index_exclusion_search_max_steps
 04550_distinct_in_order_array_join_phantom_sort
-04550_ie_join_residual_semi_anti
 04550_single_value_data_string_multi_refill
-04551_ie_join_residual_null_and_edges
 04551_substreams_cache_ownership_validator_more_paths
-04553_ie_join_duckdb_predicate
 04555_sqlite_table_function_metadata_without_file
-04556_ie_join_detection_strictness_negatives
-04557_ie_join_residual_low_cardinality
-04559_ie_join_keep_presort
-04560_ie_join_tuple_dynamic_keys
 04560_union_subqueries_in_mutations
-04561_ie_join_storage_join
-04562_ie_join_anti_bit_boundary
 04563_text_index_merge_heterogeneous_children
 04600_orc_native_union_timestamp_kinds
 04600_system_documentation_full_page_no_synthetic_sections
@@ -8334,13 +8258,11 @@
 04652_column_alias_list_in_view_function
 04652_compound_key_monotonicity
 04652_datetime_number_variant_try_path
-04652_delta_kernel_rs_setting_alias
 04652_direct_join_dictionary_sparse_key
 04652_enum_constant_vs_string_column
 04652_group_by_top_k_pruning_memory
 04652_intdiv_ip_key_monotonicity
 04652_lazy_materialization_replace_node_header_order
-04652_mutation_materialize_block_columns_some
 04652_nested_merge_prewhere_type_mismatch
 04652_nullable_tuple_element_subcolumn_of_dynamic_variant
 04652_part_minmax_block_columns_mutation
@@ -8393,7 +8315,6 @@
 04657_join_result_row_count_delayed_buckets
 04657_lwu_narrowed_key_identity_columns
 04657_parallel_full_sorting_merge_join_set_on_the_fly
-04657_streaming_queries_unique_key_reject
 04657_timespan_setting_out_of_range
 04658_streaming_queries_pipeline_teardown_use_after_free
 04658_streaming_queries_watermark_query_parameters
@@ -8427,9 +8348,7 @@
 04669_query_condition_cache_lightweight_delete
 04670_any_join_take_last_row_no_swap
 04670_buffer_no_destination_prewhere
-04670_cascades_streaming_queries_gating
 04670_make_distributed_plan_in_subquery_baseline
-04670_query_condition_cache_unique_key
 04671_datetime64_time64_cut_trailing_zeros_scale_gt6
 04671_join_const_propagation_partition_pruning
 04671_kql_string_operators
@@ -8462,7 +8381,6 @@
 04695_date32_field_to_datetime_coercion
 04695_enable_experimental_codec_settings
 04695_geohashes_in_box_zero_area_value
-04695_spilling_hash_join_memory_spill_scheduler
 04695_text_index_postings_read_order
 04695_to_string_monotonicity
 04695_tuple_element_serialization_version_per_part
@@ -8612,7 +8530,6 @@
 04830_logsql_range_infinities_unroll_rate_avg
 04831_kql_range_typed_and_dynamic_negative
 04833_injective_plus_minus_type_gate
-04833_merge_row_policy_in_subquery
 04836_bloom_filter_map_fixed_string_constant
 04836_nullable_keys_better_hash_external_merge
 04836_parenthesized_definitions_attach_partition_from
@@ -8655,7 +8572,6 @@
 04851_read_in_order_virtual_row_buffering_deferred_sources
 04852_statistics_part_pruning_no_subquery_execution
 04852_vector_search_distributed_plan_header_order
-04854_ie_join_on_array_join_residual
 04855_csv_tuple_nested_element_null
 04855_custom_separated_csv_tuple_leading_null
 04858_missing_column_marker_type_conflict
@@ -8827,7 +8743,6 @@
 05023_correlated_subquery_equivalence_type_conversion
 05023_dictionary_source_descriptions
 05023_fold_filter_materialize_shared_nodes
-05023_ie_join_selectivity_condition_choice
 05023_insert_select_duplicate_column_structure_hint
 05023_join_equi_key_pushdown_session_timezone
 05023_join_several_disjuncts_right_keys
@@ -8900,7 +8815,6 @@
 05042_datetime64_saturate_to_max_tick
 05042_fuse_filter_array_join_left_distributed
 05042_group_by_top_k_shared_boundary
-05042_ie_join_selectivity_stats_edge_cases
 05042_incremental_refreshable_mv_validation
 05042_logsql_typed_text_pipes_and_numeric_spellings
 05042_query_log_join_columns_more_cases
@@ -8933,7 +8847,6 @@
 05045_86045_lambda_argument_niladic_function_alias
 05045_backup_uuid_not_user_settable
 05045_cascades_aggregation_pushdown_merge_local
-05045_deferred_filters_after_final_header_order
 05045_empty_in_set_short_circuit
 05045_function_composition_udf_name
 05045_group_uniq_array_8bit_bitmap
@@ -8958,7 +8871,6 @@
 05045_vertical_control_pictures_highlight_trailing_whitespace
 05046_aggregator_array_combinator_empty_range_ubsan
 05046_cascades_aggregation_pushdown_merge_shuffle
-05046_collect_sets_url_named_collection_parameterized_view
 05046_create_token_parser
 05046_creating_set_deduplication_abandoning_event
 05046_distributed_plan_private_preview_tier
@@ -9020,7 +8932,6 @@
 05055_adaptive_codec_untyped_substreams
 05055_aggregate_state_bulk_deserialization_overflow
 05055_aggregation_in_order_limit_order_by_prefix
-05055_allow_experimental_codecs_obsolete
 05055_array_intersect_nullable_argument_mix
 05055_bitmap_cardinality_intersect_paths
 05055_bloom_filter_index_no_negated_functions
@@ -9047,7 +8958,6 @@
 05055_xgboost_integer_feature_keys
 05056_86045_nested_alias_lambda_argument_capture
 05056_array_intersect_nullable_null_presence
-05056_grace_hash_memory_spill_scheduler
 05056_jit_bit_swap_last_two_argument_type
 05056_map_combinator_state_stranded_on_throw
 05056_pretty_tab_alignment_after_widening
@@ -9147,7 +9057,6 @@
 05076_limit_offset_overflow_numbers_like
 05076_materialize_ttl_materialized_skip_index
 05076_merge_refused_before_pending_rename_column
-05076_promql_label_manipulation_label_names
 05076_qbit_group_by
 05076_row_policy_underlying_storages
 05076_streaming_queries_concurrent_pipeline_removal
@@ -9232,7 +9141,6 @@
 05117_readd_column_after_drop_conversion
 05136_117819_exact_count_nan_in_tuple_key
 05136_alter_modify_setting_default
-05136_analyzer_cannot_be_disabled
 05136_ast_json_clone_as_shape
 05136_external_distinct_row_limit_and_hint
 05136_hash_join_match_stats_no_emit_probe
@@ -9334,7 +9242,6 @@
 05175_comment_of_table_created_from_table_function
 05175_distributed_plan_index_analysis_once
 05175_hash_of_aggregate_function_state_column
-05175_ie_join_selectivity_types_nulls_ties
 05175_index_hint_null_constant
 05175_lwu_delete_read_rows_wide_part
 05175_map_has_to_subcolumn
@@ -9386,7 +9293,6 @@
 05189_count_bytes_in_filter_with_null
 05189_update_cte_out_of_scope_database
 05192_read_in_reverse_order_final_merge_table
-05193_top_k_through_join_final_reverse_order
 05194_array_shift_nullable_default_compatibility
 05194_time_zone_libc_names
 05198_json_skip_index_typed_path_subcolumn
@@ -9461,7 +9367,6 @@
 05217_text_index_map_lowcardinality_subcolumn_cast
 05217_timeseries_tags_text_index
 05218_allow_executable_tables
-05218_alter_reset_setting_implicit_indices
 05218_analyze_indexes_malformed_optimization_args
 05218_analyzer_column_transformer_kind_isequal
 05218_analyzer_window_node_dump_tree
@@ -9473,7 +9378,6 @@
 05218_external_distinct_serialized_key_identity
 05218_force_and_prefer_optimize_projection
 05218_grace_hash_break_stops_delayed_buckets
-05218_ie_join_selectivity_pseudo_band
 05218_inconsistent_ast_window_frame_residue
 05218_inverse_dictionary_lookup_key_comparison
 05218_join_conversion_assume_not_null
@@ -9642,7 +9546,6 @@
 05234_text_index_lazy_brute_force_narrow_window
 05234_text_index_postings_stream_buffer_reads
 05235_alter_comment_column_alias_subcolumn
-05235_dynamic_json_deep_value_read_stack_guard
 05235_processors_profile_log_on_exception
 05235_timeseries_to_grid_extreme_parameters
 05235_wide_part_compress_block_value_alignment
@@ -9694,13 +9597,13 @@
 05243_datetime64_to_time64_accurate_cast
 05243_enum_unknown_literal_key_condition
 05243_jit_bit_shift_rotate_domain
-05243_join_runtime_filters_index_analysis_final_noop
 05243_key_condition_erased_fixed_string_transforms
 05243_key_condition_signed_zero_in_and_array_transform
 05243_lateral_join_keyword_as_table_name
 05243_low_cardinality_group_by_position_cache
 05243_query_log_join_columns_create_populate
 05243_query_log_spilled_to_disk_distinct
+05243_time_series_deduplication_caches
 05243_to_start_of_interval_extended_results_input_type
 05244_date_time_overflow_behavior_values_expression_fallback
 05244_default_minmax_indices_alter_rename_with_setting
@@ -9749,7 +9652,6 @@
 05257_temporary_table_limits
 05257_tokens_ngrams_utf8_boundaries
 05257_vector_search_index_analysis_limit_cap
-05257_window_function_state_column_type_rejected
 05257_window_functions_frame_definition_errors
 05257_xgboost_attach_dictionary_gate
 05258_aggregation_single_level_result_fanout_query_shapes
@@ -9762,13 +9664,11 @@
 05258_lazy_load_tables_delete_projection_throw
 05258_memory_prewhere_column_as_filter
 05258_merge_blocks_nested_thread_pool_deadlock
-05258_query_condition_cache_prewhere_attribution
 05258_query_condition_cache_topk_folded_lambda_nondeterministic
 05258_readd_column_after_drop_projection
 05258_start_of_interval_month_origin_time_of_day
 05258_ttl_group_by_set_subcolumn_sorting_key
 05258_vertical_ttl_delete_unmaterialized_input
-05258_window_function_state_in_query_rejected
 05258_window_functions_range_frame_offsets_and_peers
 05258_with_elements_expansion_bound
 05259_agg_if_nullable_single_null_map_in_order
@@ -9830,7 +9730,6 @@
 05291_remove_unused_columns_through_limit
 05291_text_index_phrase_search_build_memory_fault
 05292_alter_rename_and_modify_nested_member
-05292_analyzer_setting_float_value
 05292_date_time_overflow_behavior_with_fill_date_bound
 05292_lateral_join_nullable_key_local_json
 05292_modify_order_by_retyped_or_renamed_column
@@ -10097,7 +9996,6 @@
 05366_promql_pushdown_aggregation_without_arguments
 05366_quoted_printable
 05366_uniq_combined_merge_into_empty
-05366_window_functions_bug_ntile_distributed_constant
 05367_dpsub_conflict_detector_defer_conjunct_outer_join
 05367_kv_tuple_key_filter_low_cardinality
 05367_merge_read_in_order_iceberg
@@ -10209,7 +10107,7 @@
 #     await (await client.query({ query: "SELECT 18446744073709551615::UInt64 AS u, toDecimal128('1.00305798474369219219', 20) AS d", format: 'JSONEachRow' })).json()
 #     -- [{ u: 18446744073709552000, d: 1.0030579847436922 }]
 #   Issue: not filed yet
-#   Tests: 284
+#   Tests: 288
 # 00031_parser_number  # [json-number-precision]
 # 00120_join_and_group_by  # [json-number-precision]
 # 00229_prewhere_column_missing  # [json-number-precision]
@@ -10293,6 +10191,7 @@
 # 01852_s2_get_neighbours  # [json-number-precision]
 # 01854_s2_cap_union  # [json-number-precision]
 # 01866_bit_positions_to_array  # [json-number-precision]
+# 01906_bigint_accurate_cast_ubsan  # [json-number-precision]
 # 02023_nullable_int_uint_where  # [json-number-precision]
 # 02023_parser_number_binary_literal  # [json-number-precision]
 # 02155_h3_to_center_child  # [json-number-precision]
@@ -10320,6 +10219,7 @@
 # 02575_map_hashing_msan  # [json-number-precision]
 # 02685_decimal256_various  # [json-number-precision]
 # 02709_generate_random_valid_decimals_and_bools  # [json-number-precision]
+# 02734_big_int_from_float_ubsan  # [json-number-precision]
 # 02769_array_pack_bits  # [json-number-precision]
 # 02790_keyed_hash_bug  # [json-number-precision]
 # 02810_convert_uuid_to_uint128  # [json-number-precision]
@@ -10329,6 +10229,7 @@
 # 02888_integer_type_inference_in_if_function  # [json-number-precision]
 # 02892_orc_filter_pushdown  # [json-number-precision]
 # 02921_bit_hamming_distance_big_int  # [json-number-precision]
+# 02932_analyzer_rewrite_sum_column_and_constant  # [json-number-precision]
 # 02992_analyzer_group_by_const  # [json-number-precision]
 # 03011_definitive_guide_to_cast  # [json-number-precision]
 # 03033_final_undefined_last_mark  # [json-number-precision]
@@ -10341,6 +10242,7 @@
 # 03205_hashing_empty_tuples  # [json-number-precision]
 # 03215_analyzer_materialized_constants_bug  # [json-number-precision]
 # 03228_join_to_rerange_right_table  # [json-number-precision]
+# 03229_empty_tuple_in_array  # [json-number-precision]
 # 03262_common_expression_optimization  # [json-number-precision]
 # 03291_collapsing_invalid_sign  # [json-number-precision]
 # 03328_normalized_query_hash  # [json-number-precision]
@@ -10410,7 +10312,6 @@
 # 04509_array_sort_numeric_fast_path  # [json-number-precision]
 # 04510_small_bitmap_subset  # [json-number-precision]
 # 04512_wide_type_pair_kernels_via_conversion  # [json-number-precision]
-# 04548_ie_join_algorithm_priority  # [json-number-precision]
 # 04603_bit_to_array_big_int  # [json-number-precision]
 # 04615_lambda_captures_lazy_replication  # [json-number-precision]
 # 04621_toStartOfInterval_subsecond_overflow  # [json-number-precision]
@@ -10465,6 +10366,7 @@
 # 05218_timeseries_alp_codec  # [json-number-precision]
 # 05229_adaptive_codec_chain  # [json-number-precision]
 # 05234_array_join_replicated_array_stays_lazy  # [json-number-precision]
+# 05235_dynamic_json_deep_value_read_stack_guard  # [json-number-precision]
 # 05237_avg_interval  # [json-number-precision]
 # 05237_generate_random_variant_dynamic  # [json-number-precision]
 # 05238_generate_random_json  # [json-number-precision]
@@ -10504,7 +10406,7 @@
 #     await (await client.query({ query: 'SELECT nan AS a, inf AS b', format: 'JSONEachRow' })).json()
 #     -- [{ a: null, b: null }]
 #   Issue: not filed yet
-#   Tests: 143
+#   Tests: 146
 # 00129_quantile_timing_weighted  # [json-nan-inf-null]
 # 00181_aggregate_functions_statistics  # [json-nan-inf-null]
 # 00181_aggregate_functions_statistics_stable  # [json-nan-inf-null]
@@ -10542,6 +10444,7 @@
 # 02011_tuple_vector_functions  # [json-nan-inf-null]
 # 02155_binary_op_between_float_and_decimal  # [json-nan-inf-null]
 # 02158_contingency  # [json-nan-inf-null]
+# 02158_interval_length_sum  # [json-nan-inf-null]
 # 02206_minimum_sample_size  # [json-nan-inf-null]
 # 02282_array_distance  # [json-nan-inf-null]
 # 02286_quantile_tdigest_infinity  # [json-nan-inf-null]
@@ -10549,6 +10452,7 @@
 # 02406_minmax_behaviour  # [json-nan-inf-null]
 # 02417_null_variadic_behaviour  # [json-nan-inf-null]
 # 02425_categorical_information_value_properties  # [json-nan-inf-null]
+# 02461_welch_t_test_fuzz  # [json-nan-inf-null]
 # 02475_analysis_of_variance  # [json-nan-inf-null]
 # 02476_fuse_sum_count  # [json-nan-inf-null]
 # 02480_tlp_nan  # [json-nan-inf-null]
@@ -10564,6 +10468,7 @@
 # 03240_quantile_exact_weighted_interpolated  # [json-nan-inf-null]
 # 03269_bf16  # [json-nan-inf-null]
 # 03272_arrayAUCPR  # [json-nan-inf-null]
+# 03279_array_normalized_gini  # [json-nan-inf-null]
 # 03290_partial_arrayROCAUC_and_arrayAUCPR  # [json-nan-inf-null]
 # 03366_bfloat16_sorting  # [json-nan-inf-null]
 # 03367_bfloat16_tuple_final  # [json-nan-inf-null]
@@ -10681,7 +10586,7 @@
 #     await (await client.query({ query: "SELECT map(-1, 1, 0, 1, 127, 1) AS m, map('x', 1, 'x', 2) AS dup", format: 'JSONEachRow' })).json()
 #     -- [{ m: { '0': 1, '127': 1, '-1': 1 }, dup: { x: 2 } }]
 #   Issue: not filed yet (related: https://github.com/ClickHouse/clickhouse-js/issues/996, the same loss in RowBinary)
-#   Tests: 10
+#   Tests: 11
 # 01651_map_functions  # [json-map-as-object]
 # 01720_type_map_and_casts  # [json-map-as-object]
 # 01925_map_populate_series_on_map  # [json-map-as-object]
@@ -10690,6 +10595,7 @@
 # 03779_json_allow_duplicated_path_with_nested_object_and_literal  # [json-map-as-object]
 # 03786_empty_tuple_map_array  # [json-map-as-object]
 # 04410_map_buckets_order_by_and_comparison  # [json-map-as-object]
+# 05076_promql_label_manipulation_label_names  # [json-map-as-object]
 # 05325_map_combinator_legacy_nan_keys  # [json-map-as-object]
 # 05331_map_remove_signed_unsigned_keys  # [json-map-as-object]
 
@@ -10714,7 +10620,7 @@
 #     parseDataType('SimpleAggregateFunction(sum, UInt64)')
 #     -- error: 'SimpleAggregateFunction is not supported by this parser'
 #   Issue: https://github.com/ClickHouse/clickhouse-js/issues/1281
-#   Tests: 105
+#   Tests: 103
 # 00915_simple_aggregate_function  # [datatype-parser-unsupported-types]
 # 00915_simple_aggregate_function_summing_merge_tree  # [datatype-parser-unsupported-types]
 # 01088_array_slice_of_aggregate_functions  # [datatype-parser-unsupported-types]
@@ -10810,8 +10716,6 @@
 # 05210_json_bracket_nullable_key  # [datatype-parser-unsupported-types]
 # 05210_json_compact_full_and_subcolumn_cache  # [datatype-parser-unsupported-types]
 # 05218_json_has_null_typed_path_subobject  # [datatype-parser-unsupported-types]
-# 05243_time_series_deduplication_caches  # [datatype-parser-unsupported-types]
-# 05255_timeseries_external_time_ranges_table  # [datatype-parser-unsupported-types]
 # 05255_timeseries_time_ranges_table  # [datatype-parser-unsupported-types]
 # 05291_json_shared_typed_paths_type  # [datatype-parser-unsupported-types]
 # 05292_json_shared_typed_paths_resolution  # [datatype-parser-unsupported-types]
@@ -10961,8 +10865,8 @@
 # 04506_parallel_single_level_merge_group_by  # [json-totals-extremes]
 # 04515_identity_lowcardinality_tuple_totals  # [json-totals-extremes]
 # 04516_correlated_subquery_return_type_group_by_use_nulls  # [json-totals-extremes]
+# 04518_group_by_all_tuple_order_by  # [json-totals-extremes]
 # 04546_injective_functions_in_group_by_modifiers  # [json-totals-extremes]
-# 04558_ie_join_sparse_and_extremes  # [json-totals-extremes]
 # 04713_materialized_cte_extremes_union  # [json-totals-extremes]
 # 04814_block_nested_loop_join_totals  # [json-totals-extremes]
 # 04815_materialized_cte_explain_analyze_aux_ports  # [json-totals-extremes]
