@@ -197,8 +197,11 @@ function explainedQueryOwnsFormat(stmt: string): boolean {
   // The explained query takes one FORMAT. A second one is of the EXPLAIN.
   if (topLevel.filter((w) => w === "FORMAT").length !== 1) return false;
   // `INSERT INTO t (SELECT 1) SETTINGS ... FORMAT TSV`: the INSERT ends at the
-  // SETTINGS.
-  if (topLevel.includes("INSERT") && topLevel.includes("SETTINGS")) {
+  // SETTINGS. `INSERT INTO t VALUES FORMAT TSV`: the INSERT ends at the VALUES.
+  if (
+    topLevel.includes("INSERT") &&
+    (topLevel.includes("SETTINGS") || topLevel.includes("VALUES"))
+  ) {
     return false;
   }
   if (!startsWithParens) return FORMAT_OWNERS.has(topLevel[0]!);
