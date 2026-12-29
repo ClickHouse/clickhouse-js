@@ -2,4 +2,4 @@
 # starts the server image of this version, and takes the tests from its
 # release tag (v<version>-stable). Change it only in a pull request of its
 # own; see "Bump the server version" in AGENTS.md.
-26.12.5.12
+26.12.11.7
