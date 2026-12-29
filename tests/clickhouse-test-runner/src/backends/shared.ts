@@ -79,6 +79,10 @@ export class Session {
       password: this.args.password,
       database,
       session_id: this.sessionId,
+      // clickhouse-client waits 300 s for a response (the default of
+      // receive_timeout). The default of the client is 30 s, and some
+      // statements take longer, for example SYSTEM FLUSH LOGS.
+      request_timeout: 300_000,
       // The client logs request errors to stderr by default. The shim reports
       // failures itself, and tests/clickhouse-test fails a test that writes to
       // stderr, so keep the client itself silent.
