@@ -22,6 +22,7 @@ describe("parseUseDatabase", () => {
   it("reads plain, quoted and parameter names", () => {
     expect(parseUseDatabase("USE system;", {})).toBe("system");
     expect(parseUseDatabase("use `my db` -- c\n;", {})).toBe("my db");
+    expect(parseUseDatabase("USE “a\\b”;", {})).toBe("a\\b");
     expect(parseUseDatabase("USE DATABASE d1;", {})).toBe("d1");
     expect(
       parseUseDatabase("USE {CLICKHOUSE_DATABASE:Identifier};", {
@@ -43,5 +44,21 @@ describe("parseSetAssignments", () => {
       session_timezone: "Asia/Tokyo",
       s: "a,b",
     });
+  });
+
+  it("reads quoted names", () => {
+    expect(parseSetAssignments('SET “a” = 1, `b` = 2, "c" = 3')).toEqual({
+      a: "1",
+      b: "2",
+      c: "3",
+    });
+  });
+
+  it("reads brackets, comments and Unicode quotes", () => {
+    expect(
+      parseSetAssignments(
+        "SET a = [1, b = 'x'], c /* , d = 1 */ = 2, session_timezone = ‘Asia/Tokyo’",
+      ),
+    ).toEqual({ a: "[1, b = 'x']", c: "2", session_timezone: "Asia/Tokyo" });
   });
 });
