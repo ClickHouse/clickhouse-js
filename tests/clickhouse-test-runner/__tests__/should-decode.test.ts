@@ -102,6 +102,58 @@ describe("shouldDecode", () => {
     expect(shouldDecode(sql)).toBe(true);
   });
 
+  // The server writes the result of these statements in `default_format`.
+  it.each([
+    "EXPLAIN AST SELECT 7 FORMAT JSONEachRow",
+    "explain ast select 7 format `JSONEachRow`;",
+    "/* a */ EXPLAIN /* b */ AST SELECT 7 FORMAT JSONEachRow",
+    "EXPLAIN AST SELECT 7 SETTINGS max_threads = 1 FORMAT JSONEachRow",
+    "EXPLAIN AST SELECT 7 FORMAT JSONEachRow SETTINGS max_threads = 1",
+    "EXPLAIN AST graph = 0, optimize = 0 SELECT 7 FORMAT JSONEachRow",
+    "EXPLAIN AST WITH 1 AS x SELECT x FORMAT JSONEachRow",
+    "EXPLAIN AST SHOW ROW POLICIES FORMAT TabSeparated",
+    "EXPLAIN AST SHOW CREATE USERS FORMAT TabSeparated",
+    "EXPLAIN AST DESCRIBE TABLE t FORMAT TSV",
+    "EXPLAIN AST INSERT INTO t FORMAT TSV",
+    "EXPLAIN AST INSERT INTO t SELECT 1 FORMAT TSV",
+    "EXPLAIN AST EXPLAIN SYNTAX SELECT 1 FORMAT TSV",
+    "EXPLAIN AST (SELECT 1) FORMAT TSV",
+    "EXPLAIN AST (SELECT 1) UNION ALL (SELECT 2) FORMAT TSV",
+    "EXPLAIN AST (SELECT 1 FORMAT TSV) SETTINGS max_threads = 1",
+  ])(
+    "decodes EXPLAIN AST when the explained query has the FORMAT: %s",
+    (sql) => {
+      expect(shouldDecode(sql)).toBe(true);
+    },
+  );
+
+  // The server writes the result of these statements in the given format.
+  it.each([
+    "EXPLAIN AST SELECT 7 FORMAT JSONEachRow FORMAT TSV",
+    "EXPLAIN AST SELECT 7 FORMAT CSV SETTINGS max_threads = 1 FORMAT TSV",
+    "EXPLAIN AST (SELECT 1 FORMAT CSV) FORMAT TSV",
+    "EXPLAIN AST (SELECT 1 INTO OUTFILE 'f') FORMAT TSV",
+    "EXPLAIN AST ((SELECT 1) SETTINGS max_threads = 1) FORMAT TSV",
+    "EXPLAIN AST (SELECT 1 UNION ALL (SELECT 2) SETTINGS max_threads = 1) FORMAT TSV",
+    "EXPLAIN AST (SHOW TABLES) FORMAT TSV",
+    "EXPLAIN AST (INSERT INTO t SELECT 1) FORMAT TSV",
+    "EXPLAIN AST graph = 0 (INSERT INTO t SELECT 1) FORMAT TSV",
+    "EXPLAIN AST (WITH 1 AS x INSERT INTO t SELECT x) FORMAT TSV",
+    "EXPLAIN AST INSERT INTO t (SELECT 1) SETTINGS max_threads = 1 FORMAT TSV",
+    "EXPLAIN AST INSERT INTO t VALUES FORMAT TSV",
+    "EXPLAIN AST INSERT INTO t (x) VALUES FORMAT TSV",
+    "EXPLAIN AST WITH 1 AS x INSERT INTO t VALUES FORMAT TSV",
+    "EXPLAIN AST (CREATE TABLE t (x UInt8) ENGINE = Memory) FORMAT TSV",
+    "EXPLAIN AST (EXPLAIN SYNTAX INSERT INTO t SELECT 1) FORMAT TSV",
+    "EXPLAIN AST CREATE USER u FORMAT TSV",
+    "EXPLAIN AST SYSTEM CLEAR MARK CACHE FORMAT TSV",
+    "(EXPLAIN AST SELECT 1) FORMAT TSV",
+    "EXPLAIN SELECT 1 FORMAT TSV",
+    "EXPLAIN SYNTAX INSERT INTO t SELECT 1 FORMAT TSV",
+  ])("does not decode EXPLAIN when the FORMAT is its own: %s", (sql) => {
+    expect(shouldDecode(sql)).toBe(false);
+  });
+
   it("does not decode DDL / INSERT / SET / other non-result statements", () => {
     expect(shouldDecode("CREATE TABLE t (a UInt8) ENGINE = Memory")).toBe(
       false,

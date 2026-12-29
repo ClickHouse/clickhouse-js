@@ -97,12 +97,17 @@ const RESULT_KEYWORDS = new Set([
 /**
  * True when `stmt` should go through the RowBinary decode path: it returns rows
  * and carries no explicit `FORMAT` clause (which would fix its own output text,
- * and whose `.reference` is in that other format).
+ * and whose `.reference` is in that other format). In `EXPLAIN AST`, a `FORMAT`
+ * of the explained query does not count: the server writes the result of the
+ * EXPLAIN in `default_format`.
  */
 export function shouldDecode(stmt: string): boolean {
   // The keyword first: the FORMAT scan would also read the inline data of an
   // INSERT.
-  return RESULT_KEYWORDS.has(leadingKeyword(stmt)) && !hasExplicitFormat(stmt);
+  return (
+    RESULT_KEYWORDS.has(leadingKeyword(stmt)) &&
+    (!hasExplicitFormat(stmt) || explainedQueryOwnsFormat(stmt))
+  );
 }
 
 /**
@@ -134,4 +139,79 @@ function hasExplicitFormat(stmt: string): boolean {
       bareWord(stmt, after) === "SETTINGS"
     );
   });
+}
+
+/**
+ * The first words of the explained queries that can always take a `FORMAT`
+ * clause. Other statements stay on passthrough, because it depends on their kind:
+ * `CREATE TABLE` can take one, `CREATE USER` cannot.
+ */
+const FORMAT_OWNERS = new Set([
+  "SELECT",
+  "WITH",
+  "FROM",
+  "INSERT",
+  "SHOW",
+  "DESC",
+  "DESCRIBE",
+  "EXISTS",
+  "EXPLAIN",
+]);
+
+/**
+ * Whether the top-level `FORMAT` clause of an `EXPLAIN AST` belongs to the
+ * explained query (`ParserExplainQuery` of the server). The server parses that
+ * query with the `FORMAT` that it can take; only the rest is of the `EXPLAIN`.
+ *
+ * When this function cannot be sure, it returns false: a statement on
+ * passthrough gives the correct text, but a decoder cannot read the output of a
+ * `FORMAT` that is of the `EXPLAIN`.
+ */
+function explainedQueryOwnsFormat(stmt: string): boolean {
+  const tokens = significantTokens(stmt);
+  const word = (i: number): string => bareWord(stmt, tokens[i]);
+  if (word(0) !== "EXPLAIN" || word(1) !== "AST") return false;
+
+  // Skip the settings of the EXPLAIN: `EXPLAIN AST graph = 0, optimize = 0 ...`.
+  let first = 2;
+  while (tokens[first + 1]?.type === "Equals") {
+    first += tokens[first + 3]?.type === "Comma" ? 4 : 3;
+  }
+
+  const topLevel: string[] = [];
+  // The words in the parentheses that the explained query starts with.
+  const inParens: string[] = [];
+  const startsWithParens = tokens[first]?.type === "OpeningRoundBracket";
+  let inFirstParens = startsWithParens;
+  let depth = 0;
+  for (let i = first; i < tokens.length; i++) {
+    depth += depthChange(tokens[i]!);
+    if (depth === 0) {
+      inFirstParens = false;
+      topLevel.push(word(i));
+    } else if (inFirstParens) {
+      inParens.push(word(i));
+    }
+  }
+
+  // The explained query takes one FORMAT. A second one is of the EXPLAIN.
+  if (topLevel.filter((w) => w === "FORMAT").length !== 1) return false;
+  // `INSERT INTO t (SELECT 1) SETTINGS ... FORMAT TSV`: the INSERT ends at the
+  // SETTINGS. `INSERT INTO t VALUES FORMAT TSV`: the INSERT ends at the VALUES.
+  if (
+    topLevel.includes("INSERT") &&
+    (topLevel.includes("SETTINGS") || topLevel.includes("VALUES"))
+  ) {
+    return false;
+  }
+  if (!startsWithParens) return FORMAT_OWNERS.has(topLevel[0]!);
+  // Only a SELECT without output clauses continues after its parentheses. For
+  // another query, the FORMAT after the parentheses is of the EXPLAIN.
+  // inParens[0] is the parenthesis.
+  return (
+    ["SELECT", "WITH", "FROM"].includes(inParens[1]!) &&
+    !["FORMAT", "SETTINGS", "OUTFILE", "INSERT"].some((w) =>
+      inParens.includes(w),
+    )
+  );
 }

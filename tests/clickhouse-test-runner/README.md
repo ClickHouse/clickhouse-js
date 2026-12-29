@@ -46,6 +46,10 @@ result back. Set it with `TEST_RUNNER_BACKEND`:
   server sent it. Dynamic and Variant values have no type in JSON: the writer
   writes them from the JS value. Other statements run as with `passthrough`.
 
+In `EXPLAIN AST`, a `FORMAT` that belongs to the explained query does not count
+as a `FORMAT` clause: `EXPLAIN AST SELECT 7 FORMAT JSONEachRow` is decoded,
+because the server writes the result of the `EXPLAIN` in the default format.
+
 Each backend has its own allowlist: `upstream-allowlist.txt` for
 `passthrough`, `rowbinary-allowlist.txt` for `rowbinary` and
 `json-allowlist.txt` for `json`.
