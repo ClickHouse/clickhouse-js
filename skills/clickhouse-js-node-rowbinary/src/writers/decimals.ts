@@ -13,8 +13,16 @@ import {
  * `[15000n, 4]`. A shorter fraction is right-padded with zeros to `scale`; a
  * longer one is truncated (not rounded). Plug in only when you start from a
  * string; if you already have the unscaled bigint, build the pair directly.
+ *
+ * Pass the column's `precision` (the P of `Decimal(P, S)`) to get a `RangeError`
+ * for a value with more than P digits. Without it the value is not checked, and
+ * the writers below do not check it either.
  */
-export function parseDecimal(text: string, scale: number): DecimalValue {
+export function parseDecimal(
+  text: string,
+  scale: number,
+  precision?: number,
+): DecimalValue {
   const neg = text.startsWith("-");
   const body = neg ? text.slice(1) : text;
   const dot = body.indexOf(".");
@@ -22,6 +30,12 @@ export function parseDecimal(text: string, scale: number): DecimalValue {
   const fracPart = dot < 0 ? "" : body.slice(dot + 1);
   const frac = (fracPart + "0".repeat(scale)).slice(0, scale);
   let unscaled = BigInt((intPart || "0") + frac);
+  // A parse-time helper may validate (exception 2 in AGENTS.md).
+  if (precision !== undefined && unscaled >= 10n ** BigInt(precision)) {
+    throw new RangeError(
+      `RowBinary: "${text}" does not fit in Decimal(${precision}, ${scale})`,
+    );
+  }
   if (neg) unscaled = -unscaled;
   return [unscaled, scale];
 }
@@ -29,8 +43,15 @@ export function parseDecimal(text: string, scale: number): DecimalValue {
 /**
  * Write a `Decimal32(P, S)`: the `unscaled` part of a {@link DecimalValue} as a
  * 4-byte little-endian signed integer (same wire as `Int32`). The inverse of
- * `readDecimal32`; the `scale` lives in the type, so only `unscaled` is written
- * (it must fit in `Int32`).
+ * `readDecimal32`; the `scale` lives in the type, so only `unscaled` is written.
+ *
+ * PRECONDITION (all four Decimal writers): `unscaled` is strictly between -10^P
+ * and 10^P. Not range-checked (see AGENTS.md), and the server does not reject
+ * the bytes: a value with more than P digits that fits the width is stored as
+ * is, outside the column type. A value outside the width of `writeDecimal32`,
+ * `writeDecimal128` or `writeDecimal256` wraps into a different value.
+ * `writeDecimal64` throws a `RangeError` outside `Int64`. {@link parseDecimal}
+ * can check the range.
  *
  * `Decimal(P, S)` picks the width by precision P, exactly as the readers: P<=9 ->
  * Decimal32, <=18 -> Decimal64, <=38 -> Decimal128, <=76 -> Decimal256.
