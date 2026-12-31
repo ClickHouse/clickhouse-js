@@ -98,6 +98,8 @@ describe("parseDecimal with a precision", () => {
         "SELECT CAST('-9999999.99', 'Decimal(9, 2)') FORMAT RowBinary",
       ),
     ));
+  it("rejects a negative value behind leading whitespace", () =>
+    expect(() => parseDecimal(" -10000000", 2, 9)).toThrow(RangeError));
   it("rejects a value with more than P digits", () =>
     expect(() => parseDecimal("10000000", 2, 9)).toThrow(RangeError));
   it("rejects a negative value with more than P digits", () =>

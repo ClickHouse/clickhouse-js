@@ -30,13 +30,18 @@ export function parseDecimal(
   const fracPart = dot < 0 ? "" : body.slice(dot + 1);
   const frac = (fracPart + "0".repeat(scale)).slice(0, scale);
   let unscaled = BigInt((intPart || "0") + frac);
-  // A parse-time helper may validate (exception 2 in AGENTS.md).
-  if (precision !== undefined && unscaled >= 10n ** BigInt(precision)) {
-    throw new RangeError(
-      `RowBinary: "${text}" does not fit in Decimal(${precision}, ${scale})`,
-    );
-  }
   if (neg) unscaled = -unscaled;
+  // A parse-time helper may validate (exception 2 in AGENTS.md).
+  // Both bounds: `BigInt` skips leading whitespace, so `unscaled` can be
+  // negative even when `neg` is false.
+  if (precision !== undefined) {
+    const limit = 10n ** BigInt(precision);
+    if (unscaled >= limit || unscaled <= -limit) {
+      throw new RangeError(
+        `RowBinary: "${text}" does not fit in Decimal(${precision}, ${scale})`,
+      );
+    }
+  }
   return [unscaled, scale];
 }
 
