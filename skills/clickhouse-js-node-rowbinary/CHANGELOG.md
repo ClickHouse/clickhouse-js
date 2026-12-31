@@ -9,9 +9,10 @@
 
 ## Bug fixes
 
-- `parseDecimal` takes an optional `precision` (the P of `Decimal(P, S)`) and throws a `RangeError` for a value with more than P digits, for example `parseDecimal("42949673.01", 2, 9)`. `writeDecimal32` stores that value as `0.05`, and the insert succeeds. The Decimal writers do not check the range, and their JSDoc now says so. ([#1287])
+- `parseDecimal` takes an optional `precision` (the P of `Decimal(P, S)`) and throws a `RangeError` for a value with more than P digits, for example `parseDecimal("42949673.01", 2, 9)`. `writeDecimal32` stores that value as `0.05`, and the insert succeeds. The Decimal writers do not check the range, and their JSDoc now says so. ([#1287], [#1446])
 
 [#1287]: https://github.com/ClickHouse/clickhouse-js/issues/1287
+[#1446]: https://github.com/ClickHouse/clickhouse-js/pull/1446
 
 # 0.2.1
 
