@@ -84,3 +84,32 @@ describe("parseDecimal", () => {
   it("truncates a fraction longer than the scale", () =>
     expect(parseDecimal("1.56789", 2)).toEqual([156n, 2]));
 });
+
+describe("parseDecimal with a precision", () => {
+  it("encodes the largest Decimal(9, 2)", async () =>
+    expect(encode(writeDecimal32, parseDecimal("9999999.99", 2, 9))).toEqual(
+      await query(
+        "SELECT CAST('9999999.99', 'Decimal(9, 2)') FORMAT RowBinary",
+      ),
+    ));
+  it("encodes the smallest Decimal(9, 2)", async () =>
+    expect(encode(writeDecimal32, parseDecimal("-9999999.99", 2, 9))).toEqual(
+      await query(
+        "SELECT CAST('-9999999.99', 'Decimal(9, 2)') FORMAT RowBinary",
+      ),
+    ));
+  it("rejects a negative value behind leading whitespace", () =>
+    expect(() => parseDecimal(" -10000000", 2, 9)).toThrow(RangeError));
+  it("rejects a value with more than P digits", () =>
+    expect(() => parseDecimal("10000000", 2, 9)).toThrow(RangeError));
+  it("rejects a negative value with more than P digits", () =>
+    expect(() => parseDecimal("-10000000", 2, 9)).toThrow(RangeError));
+  it("rejects a value that writeDecimal32 would wrap to 0.05", () =>
+    expect(() => parseDecimal("42949673.01", 2, 9)).toThrow(RangeError));
+  it("rejects a value with more than 76 digits", () =>
+    expect(() => parseDecimal("1" + "0".repeat(76), 0, 76)).toThrow(
+      RangeError,
+    ));
+  it("checks the digits left after the fraction is truncated", () =>
+    expect(parseDecimal("9999999.999", 2, 9)).toEqual([999999999n, 2]));
+});
