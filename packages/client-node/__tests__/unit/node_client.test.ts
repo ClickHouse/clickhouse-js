@@ -35,6 +35,21 @@ describe("[Node.js] createClient", () => {
     );
   });
 
+  it("throws on a tls option with only one of cert and key", () => {
+    expect(() =>
+      createClient({
+        url: "https://localhost:8443",
+        tls: {
+          ca_cert: Buffer.from("my_ca_cert"),
+          key: Buffer.from("my_key"),
+        },
+      }),
+    ).toThrow(
+      "tls.key is set but tls.cert is not. " +
+        "Set both for mutual TLS, or only tls.ca_cert for basic TLS.",
+    );
+  });
+
   it("should not mutate provided configuration", async () => {
     const config: BaseClickHouseClientConfigOptions = {
       url: "https://localhost:8443",

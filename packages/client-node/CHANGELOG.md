@@ -1,10 +1,16 @@
 # 1.26.1
 
+## Migration Notes
+
+- (Node.js only) `createClient` now throws when the `tls` option has only one of `cert` and `key`, and the client uses an `https:` URL without a custom `http_agent`. Before, such a configuration connected without a client certificate. If your server does not need a client certificate, remove `cert` or `key` and keep only `ca_cert`. If it needs one, set both `cert` and `key`. ([#1344])
+
 ## Bug fixes
 
+- (Node.js only) `createClient` now throws an error when the `tls` option has only one of `cert` and `key`. Before, the client sent no client certificate and gave no error. A server that needs a client certificate then closed the connection with `ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED`. A server that does not need one accepted the connection. Such a program now fails at `createClient`. Set both `cert` and `key` for mutual TLS, or only `ca_cert` for basic TLS. ([#1344])
 - A query parameter name with a `$`, for example `{x$y:Int32}`, now works when the client sends the query parameters in a multipart request body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters). Before, the client failed with `Invalid multipart part name` before it sent the request. ClickHouse accepts `$` in parameter names, and the same query already worked with the parameters in the URL. ([#1413], [#1415])
 - (Node.js only) A `query()` that sends its `query_params` as a multipart body (`use_multipart_params`, or `use_multipart_params_auto` with large parameters) now always sends the multipart `Content-Type`. Before, when custom `http_headers` set `Content-Type` in two letter cases, for example `Content-Type` in the client config and `content-type` in the request, Node.js sent the custom value, and the query failed with `SYNTAX_ERROR` (62). ([#1414], [#1417])
 
+[#1344]: https://github.com/ClickHouse/clickhouse-js/pull/1344
 [#1413]: https://github.com/ClickHouse/clickhouse-js/issues/1413
 [#1414]: https://github.com/ClickHouse/clickhouse-js/issues/1414
 [#1415]: https://github.com/ClickHouse/clickhouse-js/pull/1415
