@@ -258,8 +258,8 @@ automated environments (e.g., CI):
 
 - `CLICKHOUSE_CLOUD_URL` / `CLICKHOUSE_CLOUD_PASSWORD` — When both are set, the
   Cloud examples (`*_cloud.ts`) connect to the specified ClickHouse Cloud
-  instance. When unset, these examples do not skip automatically and will fail
-  because the required Cloud configuration is missing.
+  instance. When either is unset, these examples print a warning and skip
+  without connecting.
 
 ## Editing duplicated examples
 

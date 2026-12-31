@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach, beforeEach } from "vitest";
+import { describe, it, expect, afterEach, beforeAll, beforeEach } from "vitest";
 import {
   ClickHouseError,
   type ClickHouseClient,
+  type ClickHouseSettings,
   type DataFormat,
 } from "@clickhouse/client-common";
-import { createTestClient } from "../utils";
+import { createTestClient, isClickHouseVersionAtLeast } from "../utils";
 
 // query() sends the SQL as written and passes its format as the
 // `default_format` setting, instead of appending a FORMAT clause.
@@ -147,20 +148,93 @@ describe("query() with default_format", () => {
       Parquet: true,
     };
 
-    it.each(Object.keys(formats) as DataFormat[])(
-      "is parsed for %s",
-      async (format) => {
-        const error = await client.query({ query: `selec 'a"b'`, format }).then(
-          () => undefined,
-          (err: unknown) => err,
+    // Since 25.11, http_write_exception_in_output_format is 0 by default, and
+    // the server reports this error as plain text. With the setting at 1,
+    // most JSON-family formats report it as JSON.
+    const jsonErrors: ClickHouseSettings = {
+      http_write_exception_in_output_format: 1,
+    };
+
+    // Since 27.1 (ClickHouse/ClickHouse#136758), the server writes each
+    // string literal of the query as '[HIDDEN]' in a syntax-error message.
+    let hidesStringLiterals = false;
+    beforeAll(async () => {
+      const versionClient = createTestClient();
+      try {
+        hidesStringLiterals = await isClickHouseVersionAtLeast(
+          versionClient,
+          27,
+          1,
         );
+      } finally {
+        await versionClient.close();
+      }
+    });
+
+    // If the setting did not reach the server, the run with it below would
+    // only repeat the run with the default settings.
+    it("sends http_write_exception_in_output_format to the server", async () => {
+      const rs = await client.query({
+        query:
+          "SELECT toUInt8(getSetting('http_write_exception_in_output_format')) AS v",
+        format: "JSONEachRow",
+        clickhouse_settings: jsonErrors,
+      });
+      expect(await rs.json()).toEqual([{ v: 1 }]);
+    });
+
+    describe.each([
+      ["the default settings", {}],
+      ["http_write_exception_in_output_format", jsonErrors],
+    ])("with %s", (_, clickhouse_settings: ClickHouseSettings) => {
+      async function syntaxError(
+        query: string,
+        format: DataFormat,
+      ): Promise<ClickHouseError> {
+        const error = await client
+          .query({ query, format, clickhouse_settings })
+          .then(
+            () => undefined,
+            (err: unknown) => err,
+          );
         expect(error).toBeInstanceOf(ClickHouseError);
         expect(error).toMatchObject({ code: "62", type: "SYNTAX_ERROR" });
-        // no JSON escaping, whichever way the server wrote the error
-        expect((error as ClickHouseError).message).toContain(`'a"b'`);
-        expect((error as ClickHouseError).message).not.toContain('\\"');
-      },
-    );
+        return error as ClickHouseError;
+      }
+
+      it.each(Object.keys(formats) as DataFormat[])(
+        "is parsed for %s",
+        async (format) => {
+          const { message } = await syntaxError(`selec 'a"b'`, format);
+          if (hidesStringLiterals) {
+            // This message has no `"`, so it cannot show JSON escaping.
+            expect(message).toContain(`selec '[HIDDEN]'`);
+          } else {
+            expect(message).toContain(`selec 'a"b'`);
+            // no JSON escaping, whichever way the server wrote the error
+            expect(message).not.toContain('\\"');
+          }
+        },
+      );
+
+      // The server does not hide a quoted identifier, so this message keeps
+      // its `"`, `\` and `/` on every version. In JSON, the server escapes
+      // each of them (`/` with the default
+      // output_format_json_escape_forward_slashes = 1). Since 27.1, this is
+      // the only test here that checks that the client decodes an error that
+      // the server sends as JSON. The space before the backtick is needed:
+      // the server hides a quoted part of the query that directly follows a
+      // word.
+      it.each(Object.keys(formats) as DataFormat[])(
+        "is parsed for %s, with a quoted identifier",
+        async (format) => {
+          const { message } = await syntaxError('selec `a"b\\c/d`', format);
+          expect(message).toContain('selec `a"b\\c/d`');
+          // no JSON escaping, whichever way the server wrote the error
+          expect(message).not.toContain('\\"');
+        },
+      );
+    });
   });
 
   describe("command() and exec() send the SQL as written", () => {

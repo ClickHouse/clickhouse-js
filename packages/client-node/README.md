@@ -23,11 +23,17 @@ Node.js must be available in the environment to run the client. The client is
 compatible with all the [maintained](https://github.com/nodejs/release#readme)
 Node.js releases.
 
-| Node.js version | Supported? |
-| --------------- | ---------- |
-| 26.x            | ✔          |
-| 24.x            | ✔          |
-| 22.x            | ✔          |
+| Node.js version | Supported? | Post-quantum TLS |
+| --------------- | ---------- | ---------------- |
+| 26.x            | ✔          | All releases     |
+| 24.x            | ✔          | 24.5.0 or later  |
+| 22.x            | ✔          | 22.20.0 or later |
+
+The Post-quantum TLS column gives the official Node.js builds that offer the
+hybrid post-quantum key exchange `X25519MLKEM768` by default. The OpenSSL library
+of the Node.js runtime, not the client, decides which key exchanges the client
+offers, and only OpenSSL 3.5 or later offers this one. To see the OpenSSL
+version, run `node -p process.versions.openssl`.
 
 If using TypeScript, version
 [4.5](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-5.html)
@@ -36,12 +42,22 @@ or above is required to enable
 
 ## Compatibility with ClickHouse
 
-| Client version | ClickHouse |
-| -------------- | ---------- |
-| 1.12.0+        | 24.8+      |
+Each client release supports the ClickHouse versions that get security updates
+on its release date. The
+[ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support)
+gives these versions. The CI of the client repository tests the versions that
+get security updates now, and tests the `head` build of ClickHouse every night.
+A row of the table keeps the versions of its release date, also when the CI no
+longer tests one of them.
 
-The client may work with older versions too; however, this is best-effort
-support and is not guaranteed.
+| Client version  | ClickHouse                     |
+| --------------- | ------------------------------ |
+| 1.26.x          | 26.3, 26.8, 26.9, 26.10, 26.11 |
+| 1.12.0 – 1.25.x | 24.8+                          |
+
+Other ClickHouse versions may work too; however, this is best-effort support
+and is not guaranteed. For a ClickHouse version that is newer than your client
+release, use the latest client release.
 
 ## Quick start
 

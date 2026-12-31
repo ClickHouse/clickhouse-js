@@ -1,218 +1,171 @@
-// Lexical helpers for the statement splitter, the test hints and the session
-// state. They follow the lexer of the ClickHouse server: quoted strings and
-// identifiers with backslash escapes and doubled quotes, `--`, `//`, `#!` and
-// `# ` line comments, nested block comments, `$tag$` heredocs, and the Unicode
-// whitespace that the server lexer skips. Ported from the harness of
-// clickhouse-connect (tests/clickhouse-test-runner/clickhouse_test_runner/lexer.py).
+// The tokens of a script, from the lexer of the ClickHouse server.
+// `@clickhouse/lexer` is `src/Parsers/Lexer.cpp` compiled to WebAssembly, so the
+// shim reads strings, comments, numbers and identifiers as the server does.
 
-/**
- * ASCII whitespace, and the Unicode whitespace that the ClickHouse lexer also
- * skips (text copied from word processors).
- */
-const SPACE = new Set<string>([
-  " ",
-  "\t",
-  "\n",
-  "\r",
-  "\f",
-  "\v",
-  "\u0085",
-  " ",
-  "᠎",
-  ...Array.from({ length: 0x200e - 0x2000 }, (_, k) =>
-    String.fromCharCode(0x2000 + k),
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { TOKEN_NAMES } from "@clickhouse/lexer";
+
+// The C functions of `upstream/clickhouse_lexer.h` in the package.
+// `tokenizeSync` of the package stops at the first error token, but
+// clickhouse-client goes on after it, and inline data has many of them.
+const wasm = new WebAssembly.Instance(
+  new WebAssembly.Module(
+    readFileSync(
+      createRequire(import.meta.url).resolve("@clickhouse/lexer/lexer.wasm"),
+    ),
   ),
-  " ",
-  " ",
-  " ",
-  " ",
-  "⁠",
-  "　",
-  "﻿",
-]);
+).exports as unknown as {
+  memory: WebAssembly.Memory;
+  __heap_base: WebAssembly.Global<"i32">;
+  clickhouse_lexer_size: WebAssembly.Global<"i32">;
+  clickhouse_lexer_create(
+    lexer: number,
+    begin: number,
+    end: number,
+    maxQuerySize: number,
+  ): void;
+  clickhouse_lexer_next_token(
+    lexer: number,
+    outBegin: number,
+    outEnd: number,
+  ): number;
+  clickhouse_lexer_token_is_end(type: number): number;
+};
 
-export function isSpace(c: string): boolean {
-  return SPACE.has(c);
+export interface Token {
+  /** The name of the token type in `src/Parsers/Lexer.h`, such as `BareWord`. */
+  type: string;
+  /** The offsets of the token in the string. */
+  begin: number;
+  end: number;
 }
 
-/** `[A-Za-z0-9_]`, as `isWordCharASCII` of the server lexer. */
-export function isWordChar(c: string): boolean {
-  return (
-    c === "_" ||
-    (c >= "a" && c <= "z") ||
-    (c >= "A" && c <= "Z") ||
-    (c >= "0" && c <= "9")
-  );
-}
+let activeCall = 0;
 
-/** The end offset of the word that starts at `i` (`i` when there is none). */
-export function wordEnd(text: string, i: number): number {
-  let j = i;
-  while (j < text.length && isWordChar(text.charAt(j))) j++;
-  return j;
+// The buffers must start at `__heap_base`: the stack of the module is below.
+// `clickhouse_lexer_size.value` is the address of the size, 1024. That is more
+// than the size, and the package uses it in the same way.
+const lexer = wasm.__heap_base.value;
+const textBegin = lexer + wasm.clickhouse_lexer_size.value;
+
+/**
+ * The text in the memory of the module, and one known pair of offsets in it: an
+ * offset in the string and the same offset in its UTF-8 bytes. The splitter
+ * reads one script from many offsets, so the script is copied only once.
+ */
+let loaded:
+  | {
+      text: string;
+      textEnd: number;
+      ascii: boolean;
+      char: number;
+      byte: number;
+    }
+  | undefined;
+
+function load(
+  text: string,
+  from: number,
+): { textEnd: number; ascii: boolean; byte: number } {
+  if (loaded?.text !== text) {
+    const bytes = Buffer.from(text);
+    const textEnd = textBegin + bytes.length;
+    const missing = textEnd + 8 - wasm.memory.buffer.byteLength;
+    if (missing > 0) wasm.memory.grow(Math.ceil(missing / 65536));
+    Buffer.from(wasm.memory.buffer).set(bytes, textBegin);
+    // Only ASCII text has one byte for each character.
+    const ascii = bytes.length === text.length;
+    loaded = { text, textEnd, ascii, char: 0, byte: 0 };
+  }
+  if (loaded.ascii) return { ...loaded, byte: from };
+  // Count the bytes from the known pair of offsets, so that the bytes before
+  // it are not counted again.
+  if (from < loaded.char) Object.assign(loaded, { char: 0, byte: 0 });
+  loaded.byte += Buffer.byteLength(text.slice(loaded.char, from));
+  loaded.char = from;
+  return loaded;
 }
 
 /**
- * The end offset of the bare identifier that starts at `i`. After its first
- * character, an identifier can also have `$` (`cost$usd$`).
+ * Read the tokens of `text` from the offset `from` to the end. Whitespace,
+ * comments and errors are tokens too, so the tokens cover all of the text. All
+ * calls use the same memory: a new call ends the one before it.
  */
-export function identifierEnd(text: string, i: number): number {
-  let j = wordEnd(text, i);
-  while (
-    j < text.length &&
-    (text.charAt(j) === "$" || isWordChar(text.charAt(j)))
+export function* lex(text: string, from = 0): Generator<Token, undefined> {
+  const call = ++activeCall;
+  // An offset between the two halves of a surrogate pair has no UTF-8 offset.
+  const low = text.charCodeAt(from);
+  const high = text.charCodeAt(from - 1);
+  if (
+    from < 0 ||
+    (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff)
   ) {
-    j++;
+    throw new RangeError(`lex(): offset ${from} is not between two characters`);
   }
-  return j;
-}
+  const { textEnd, ascii, byte } = load(text, from);
+  const outBegin = textEnd;
+  const outEnd = outBegin + 4;
+  const memory = Buffer.from(wasm.memory.buffer);
 
-/** The closing quote of each Unicode quote: strings ‘…’, identifiers “…”. */
-const UNICODE_CLOSING_QUOTE = new Map([
-  ["‘", "’"],
-  ["“", "”"],
-]);
-
-/**
- * The offset after the string (‘…’) or identifier (“…”) in Unicode quotes that
- * starts at `i`, or 0 when `i` does not start one. They have no escapes: the
- * first closing quote ends them.
- */
-export function unicodeQuotedEnd(text: string, i: number): number {
-  const close = UNICODE_CLOSING_QUOTE.get(text.charAt(i));
-  if (close === undefined) return 0;
-  const end = text.indexOf(close, i + 1);
-  return end < 0 ? text.length : end + 1;
-}
-
-/** The offset after the quoted string, identifier or name that starts at `i`. */
-export function skipQuoted(text: string, i: number): number {
-  const q = text.charAt(i);
-  let j = i + 1;
-  const n = text.length;
-  while (j < n) {
-    const c = text.charAt(j);
-    if (c === "\\") {
-      j += 2;
-      continue;
-    }
-    if (c === q) {
-      // A doubled quote is an escaped quote.
-      if (j + 1 < n && text.charAt(j + 1) === q) {
-        j += 2;
-        continue;
-      }
-      return j + 1;
-    }
-    j++;
+  let begin = from;
+  let byteBegin = textBegin + byte;
+  wasm.clickhouse_lexer_create(lexer, byteBegin, textEnd, 0);
+  for (;;) {
+    const type = wasm.clickhouse_lexer_next_token(lexer, outBegin, outEnd);
+    if (wasm.clickhouse_lexer_token_is_end(type)) return;
+    const byteEnd = memory.readUInt32LE(outEnd);
+    // The lexer counts UTF-8 bytes, a token has offsets in the string.
+    const end = ascii
+      ? byteEnd - textBegin
+      : begin + memory.toString("utf8", byteBegin, byteEnd).length;
+    yield { type: TOKEN_NAMES[type]!, begin, end };
+    if (call !== activeCall) throw new Error("Another lex() call is active");
+    begin = end;
+    byteBegin = byteEnd;
   }
-  return n;
 }
 
-export function startsLineComment(text: string, i: number): boolean {
-  return (
-    text.startsWith("--", i) ||
-    text.startsWith("//", i) ||
-    text.startsWith("#!", i) ||
-    text.startsWith("# ", i)
-  );
+export function isSignificant(t: Token): boolean {
+  return t.type !== "Whitespace" && t.type !== "Comment";
 }
 
-/** The offset of the newline that ends the line comment at `i`, or the end. */
-export function skipLineComment(text: string, i: number): number {
-  const nl = text.indexOf("\n", i);
-  return nl < 0 ? text.length : nl;
+/** The tokens of `text` without whitespace and comments. */
+export function significantTokens(text: string): Token[] {
+  return [...lex(text)].filter(isSignificant);
 }
 
-/** The offset after the block comment at `i`. Block comments nest in ClickHouse. */
-export function skipBlockComment(text: string, i: number): number {
-  let depth = 0;
-  let j = i;
-  const n = text.length;
-  while (j < n - 1) {
-    if (text.charAt(j) === "/" && text.charAt(j + 1) === "*") {
-      depth++;
-      j += 2;
-    } else if (text.charAt(j) === "*" && text.charAt(j + 1) === "/") {
-      depth--;
-      j += 2;
-      if (depth === 0) return j;
-    } else {
-      j++;
-    }
+/** The upper-case text of a bare word, or "" for another token or no token. */
+export function bareWord(text: string, t: Token | undefined): string {
+  return t?.type === "BareWord" ? text.slice(t.begin, t.end).toUpperCase() : "";
+}
+
+/** The name in an identifier token, without its quotes. */
+export function identifierName(text: string, t: Token): string {
+  const name = text.slice(t.begin, t.end);
+  if (t.type !== "QuotedIdentifier") return name;
+  const q = name.charAt(0);
+  const body = name.slice(1, -1);
+  // Unicode quotes have no escapes.
+  if (q === "“") return body;
+  return body
+    .split(q + q)
+    .join(q)
+    .replace(/\\(.)/g, "$1");
+}
+
+/** 1 for an opening parenthesis or bracket, -1 for a closing one, else 0. */
+export function depthChange(t: Token): number {
+  switch (t.type) {
+    case "OpeningRoundBracket":
+    case "OpeningSquareBracket":
+      return 1;
+    case "ClosingRoundBracket":
+    case "ClosingSquareBracket":
+      return -1;
+    default:
+      return 0;
   }
-  return n;
-}
-
-/**
- * The end offset of the `$tag$ ... $tag$` heredoc that starts at `i`, or 0 when
- * the `$` does not open one (an unterminated delimiter is not a heredoc).
- */
-export function heredocEnd(text: string, i: number): number {
-  const tagEnd = text.indexOf("$", i + 1);
-  if (tagEnd < 0) return 0;
-  for (let k = i + 1; k < tagEnd; k++) {
-    if (!isWordChar(text.charAt(k))) return 0;
-  }
-  const delim = text.slice(i, tagEnd + 1);
-  const end = text.indexOf(delim, tagEnd + 1);
-  if (end < 0) return 0;
-  return end + delim.length;
-}
-
-export function skipWhitespace(text: string, i: number): number {
-  while (i < text.length && isSpace(text.charAt(i))) i++;
-  return i;
-}
-
-export function skipWhitespaceAndComments(text: string, i: number): number {
-  const n = text.length;
-  while (i < n) {
-    if (isSpace(text.charAt(i))) {
-      i++;
-    } else if (startsLineComment(text, i)) {
-      i = skipLineComment(text, i);
-    } else if (text.startsWith("/*", i)) {
-      i = skipBlockComment(text, i);
-    } else {
-      return i;
-    }
-  }
-  return i;
-}
-
-export function hasSignificantToken(text: string, i = 0): boolean {
-  return skipWhitespaceAndComments(text, i) < text.length;
-}
-
-/**
- * `text` with each comment replaced by a space. Quoted strings, quoted
- * identifiers and heredocs do not change.
- */
-export function stripComments(text: string): string {
-  const parts: string[] = [];
-  let start = 0;
-  let i = 0;
-  const n = text.length;
-  while (i < n) {
-    const c = text.charAt(i);
-    if (c === "'" || c === '"' || c === "`") {
-      i = skipQuoted(text, i);
-    } else if (c === "$") {
-      const end = heredocEnd(text, i);
-      i = end > 0 ? end : i + 1;
-    } else if (startsLineComment(text, i) || text.startsWith("/*", i)) {
-      parts.push(text.slice(start, i), " ");
-      i = text.startsWith("/*", i)
-        ? skipBlockComment(text, i)
-        : skipLineComment(text, i);
-      start = i;
-    } else {
-      i++;
-    }
-  }
-  parts.push(text.slice(start));
-  return parts.join("");
 }
 
 /**
@@ -220,9 +173,10 @@ export function stripComments(text: string): string {
  * opening parentheses (`(SELECT ...)`).
  */
 export function leadingKeyword(sql: string): string {
-  let i = skipWhitespaceAndComments(sql, 0);
-  while (i < sql.length && (sql.charAt(i) === "(" || isSpace(sql.charAt(i)))) {
-    i = skipWhitespaceAndComments(sql, i + 1);
+  for (const t of lex(sql)) {
+    if (isSignificant(t) && t.type !== "OpeningRoundBracket") {
+      return bareWord(sql, t);
+    }
   }
-  return sql.slice(i, wordEnd(sql, i)).toUpperCase();
+  return "";
 }
