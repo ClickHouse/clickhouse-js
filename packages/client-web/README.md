@@ -34,12 +34,22 @@ or above is required to enable
 
 ## Compatibility with ClickHouse
 
-| Client version | ClickHouse |
-| -------------- | ---------- |
-| 1.12.0+        | 24.8+      |
+Each client release supports the ClickHouse versions that get security updates
+on its release date. The
+[ClickHouse security policy](https://github.com/ClickHouse/ClickHouse/blob/master/SECURITY.md#security-change-log-and-support)
+gives these versions. The CI of the client repository tests the versions that
+get security updates now, and tests the `head` build of ClickHouse every night.
+A row of the table keeps the versions of its release date, also when the CI no
+longer tests one of them.
 
-The client may work with older versions too; however, this is best-effort
-support and is not guaranteed.
+| Client version  | ClickHouse                     |
+| --------------- | ------------------------------ |
+| 1.26.x          | 26.3, 26.8, 26.9, 26.10, 26.11 |
+| 1.12.0 – 1.25.x | 24.8+                          |
+
+Other ClickHouse versions may work too; however, this is best-effort support
+and is not guaranteed. For a ClickHouse version that is newer than your client
+release, use the latest client release.
 
 ## Quick start
 

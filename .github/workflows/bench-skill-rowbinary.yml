@@ -73,7 +73,7 @@ jobs:
       # Build + pack the in-repo @clickhouse/datatype-parser so the skill is
       # benchmarked against THIS checkout, not the version published to npm. The
       # committed package.json keeps a published range for end users; we only
-      # override node_modules below (`npm install <tarball> --no-save`).
+      # override node_modules below (we unpack the tarball there).
       - name: Pack local @clickhouse/datatype-parser
         working-directory: ${{ github.workspace }}
         run: |
@@ -83,8 +83,15 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The parser has no dependencies, so unpacking the tarball over the
+      # installed copy gives the same result as `npm install <tarball> --no-save`.
+      # A local file needs no hash, but Scorecard flags any `npm install`.
       - name: Use the local datatype-parser build
-        run: npm install "${{ runner.temp }}"/clickhouse-datatype-parser-*.tgz --no-save
+        run: |
+          dir=node_modules/@clickhouse/datatype-parser
+          rm -rf "$dir"
+          mkdir -p "$dir"
+          tar -xzf "${{ runner.temp }}"/clickhouse-datatype-parser-*.tgz -C "$dir" --strip-components=1
 
       # Prints the human-readable tinybench summary (per-bench hz + "Nx faster"
       # lines, incl. the ledger RowBinary-vs-JSON comparison) to the job log, and
