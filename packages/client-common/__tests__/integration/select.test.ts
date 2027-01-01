@@ -171,7 +171,7 @@ describe("select", () => {
             format: "JSONEachRow",
           })
           .then((r) => r.json<{ sum: number }>())
-          .then((json) => results.push(json[0].sum)),
+          .then((json) => results.push(json[0]!.sum)),
       ),
     );
     expect(results.sort((a, b) => a - b)).toEqual([1, 3, 6, 10, 15]);

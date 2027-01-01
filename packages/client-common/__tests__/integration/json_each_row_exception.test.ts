@@ -37,7 +37,7 @@ describe.each(["JSONEachRow", "JSONStringsEachRow"] as const)(
             clickhouse_settings: {
               max_block_size: "1000",
               http_write_exception_in_output_format: true,
-              enable_http_compression: false,
+              enable_http_compression: 0,
             },
           });
 

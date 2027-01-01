@@ -108,7 +108,7 @@ describe("exec and command", () => {
 
     const json = await result.json<{ name: string }>();
     expect(json.rows).toBe(1);
-    expect(json.data[0].name).toBe("numbers");
+    expect(json.data[0]!.name).toBe("numbers");
   });
 
   async function checkCreatedTable({
@@ -130,7 +130,7 @@ describe("exec and command", () => {
     }>();
 
     expect(rows).toBe(1);
-    const table = data[0];
+    const table = data[0]!;
     expect(table.name).toBe(tableName);
     expect(table.engine).toBe(engine);
     expect(typeof table.create_table_query).toBe("string");

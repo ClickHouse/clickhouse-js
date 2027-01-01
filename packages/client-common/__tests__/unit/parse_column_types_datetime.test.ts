@@ -93,7 +93,7 @@ describe("Columns types parser - DateTime and DateTime64", () => {
     });
 
     it("should throw on invalid DateTime64 type", async () => {
-      const args = [["DateTime64("], ["DateTime64()"], ["String"]];
+      const args = [["DateTime64("], ["DateTime64()"], ["String"]] as const;
       args.forEach(([columnType]) => {
         expect(
           () => parseDateTime64Type({ columnType, sourceType: columnType }),
@@ -103,7 +103,7 @@ describe("Columns types parser - DateTime and DateTime64", () => {
     });
 
     it("should throw on invalid DateTime64 precision", async () => {
-      const args = [[`DateTime64(')`], [`DateTime64(foo)`]];
+      const args = [[`DateTime64(')`], [`DateTime64(foo)`]] as const;
       args.forEach(([columnType]) => {
         expect(
           () => parseDateTime64Type({ columnType, sourceType: columnType }),

@@ -288,7 +288,7 @@ describe("Columns types parser - Array", () => {
       ["Array(ab)"],
       ["Array(abc)"],
       ["String"],
-    ];
+    ] as const;
     args.forEach(([columnType]) => {
       // Expected ${columnType} to throw
       expect(() =>

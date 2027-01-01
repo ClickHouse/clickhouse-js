@@ -68,7 +68,7 @@ describe.skipIf(!isOnEnv(TestEnv.LocalSingleNode))("role settings", () => {
       });
 
       const jsonResults = (await rs.json()) as { roles: string[] }[];
-      return jsonResults[0].roles;
+      return jsonResults[0]!.roles;
     }
 
     it("should use a single role from the client configuration", async () => {
@@ -238,7 +238,7 @@ describe.skipIf(!isOnEnv(TestEnv.LocalSingleNode))("role settings", () => {
 
       const { data, rows } = await selectResult.json<{ name: string }>();
       expect(rows).toBe(1);
-      expect(data[0].name).toBe(tableName);
+      expect(data[0]!.name).toBe(tableName);
     }
 
     it("should successfully create a table when client specifies a role that is allowed to create tables", async () => {

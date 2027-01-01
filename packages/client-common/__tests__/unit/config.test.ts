@@ -578,14 +578,14 @@ describe("config", () => {
           spyLogger,
         );
         expect(spyLogger.warnings).toHaveLength(1);
-        expect(spyLogger.warnings[0].module).toBe("Config");
-        expect(spyLogger.warnings[0].message).toContain(
+        expect(spyLogger.warnings[0]!.module).toBe("Config");
+        expect(spyLogger.warnings[0]!.message).toContain(
           "request_timeout is set to 120000ms",
         );
-        expect(spyLogger.warnings[0].message).toContain(
+        expect(spyLogger.warnings[0]!.message).toContain(
           "send_progress_in_http_headers is not enabled",
         );
-        expect(spyLogger.warnings[0].message).toContain(
+        expect(spyLogger.warnings[0]!.message).toContain(
           "Long-running queries may fail with socket hang-up errors",
         );
       });
@@ -603,7 +603,7 @@ describe("config", () => {
           spyLogger,
         );
         expect(spyLogger.warnings).toHaveLength(1);
-        expect(spyLogger.warnings[0].message).toContain(
+        expect(spyLogger.warnings[0]!.message).toContain(
           "send_progress_in_http_headers is not enabled",
         );
       });
@@ -621,11 +621,11 @@ describe("config", () => {
           spyLogger,
         );
         expect(spyLogger.warnings).toHaveLength(1);
-        expect(spyLogger.warnings[0].module).toBe("Config");
-        expect(spyLogger.warnings[0].message).toContain(
+        expect(spyLogger.warnings[0]!.module).toBe("Config");
+        expect(spyLogger.warnings[0]!.message).toContain(
           "send_progress_in_http_headers is enabled",
         );
-        expect(spyLogger.warnings[0].message).toContain(
+        expect(spyLogger.warnings[0]!.message).toContain(
           "http_headers_progress_interval_ms is not set",
         );
       });
