@@ -265,10 +265,11 @@ it.
   `packages/client-node/__tests__/utils/event_loop.ts`: a server in the
   test's own thread cannot act while the test blocks the loop (#1239).
 - E9. **Types in test files.** In the client packages, `npm run typecheck`
-  checks only `src/`, and Vitest removes types without checking them. So
-  read the types in changed test files yourself: for example, a type
-  annotation that names a value (a `const` object) is an error that no CI
-  job finds (#1103). Test configs and
+  checks only `src/`, and Vitest removes types without checking them.
+  `npm run typecheck:tests` checks the tests of `client-common` only. So
+  read the types in changed `client-node` and `client-web` test files
+  yourself: for example, a type annotation that names a value (a `const`
+  object) is an error that no CI job finds there (#1103). Test configs and
   params are typed, not cast (`as ClickHouseSettings`, `as any`): a cast hides a
   misspelled option, such as `keep_alive: { enable: true }` for `enabled`, and
   the test then passes with the default (#597, #619, #820).
@@ -391,6 +392,7 @@ chromium`.
   `docker compose up -d` from the main checkout. In a second worktree, start
   the main checkout's containers: Compose uses fixed container names.
 - `npm run lint`, `npm run typecheck` (only `src/` in the client packages),
+  `npm run typecheck:tests` (only the tests of `client-common`),
   `npm run prettier:check`.
 - `npm install` can change `package-lock.json`; `npm ci` does not. Do not
   restore a lockfile with `git checkout`: the change under review can have

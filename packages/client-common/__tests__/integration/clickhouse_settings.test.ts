@@ -42,7 +42,7 @@ describe("ClickHouse settings", () => {
       let index = 0;
       async function worker() {
         while (index < settings.length) {
-          const { name, value } = settings[index++];
+          const { name, value } = settings[index++]!;
           const clickhouse_settings: ClickHouseSettings = { [name]: value };
           try {
             await client.command({

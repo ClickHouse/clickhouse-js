@@ -14,16 +14,17 @@ import { ClickHouseClient } from "../../src/client";
 import { NoopClickHouseSpan } from "../../src/tracing";
 
 class RecordedSpan implements ClickHouseSpan {
+  readonly name: string;
+  readonly options?: ClickHouseSpanOptions;
   readonly initialAttributes: ClickHouseSpanAttributes;
   attributes: ClickHouseSpanAttributes;
   status?: ClickHouseSpanStatus;
   exception?: Error;
   ended = false;
 
-  constructor(
-    readonly name: string,
-    readonly options?: ClickHouseSpanOptions,
-  ) {
+  constructor(name: string, options?: ClickHouseSpanOptions) {
+    this.name = name;
+    this.options = options;
     this.initialAttributes = { ...options?.attributes };
     this.attributes = { ...options?.attributes };
   }
@@ -56,6 +57,8 @@ function createRecordingTracer(): {
   return { tracer, spans };
 }
 
+type MockMethod = (params?: any) => Promise<any>;
+
 interface MockConnection {
   query: ReturnType<typeof makeQuery>;
   command: ReturnType<typeof makeCommand>;
@@ -65,7 +68,7 @@ interface MockConnection {
   close: () => Promise<void>;
 }
 
-function makeQuery(impl?: () => Promise<any>) {
+function makeQuery(impl?: MockMethod) {
   return (
     impl ??
     (async () => ({
@@ -75,10 +78,10 @@ function makeQuery(impl?: () => Promise<any>) {
     }))
   );
 }
-function makeCommand(impl?: () => Promise<any>) {
+function makeCommand(impl?: MockMethod) {
   return impl ?? (async () => ({ query_id: "c-1", response_headers: {} }));
 }
-function makeExec(impl?: () => Promise<any>) {
+function makeExec(impl?: MockMethod) {
   return (
     impl ??
     (async () => ({
@@ -88,10 +91,10 @@ function makeExec(impl?: () => Promise<any>) {
     }))
   );
 }
-function makeInsert(impl?: () => Promise<any>) {
+function makeInsert(impl?: MockMethod) {
   return impl ?? (async () => ({ query_id: "i-1", response_headers: {} }));
 }
-function makePing(impl?: () => Promise<any>) {
+function makePing(impl?: MockMethod) {
   return impl ?? (async () => ({ success: true }));
 }
 
@@ -116,7 +119,15 @@ function buildClient(
     ...configOverrides,
     impl: {
       make_connection: () => connection as any,
-      make_result_set: ((_s, _f, q, _log, _h, _j, span) => ({
+      make_result_set: ((
+        _s: unknown,
+        _f: unknown,
+        q: string,
+        _log: unknown,
+        _h: unknown,
+        _j: unknown,
+        span?: ClickHouseSpan,
+      ) => ({
         query_id: q,
         // Test result set: pretend immediate full consumption.
         consume: () => span?.end(),
@@ -140,7 +151,8 @@ describe("tracer", () => {
     // query() emits two spans: clickhouse.query (HTTP request) and
     // clickhouse.query.stream (ResultSet consumption).
     expect(spans).toHaveLength(2);
-    const [querySpan, streamSpan] = spans;
+    const querySpan = spans[0]!;
+    const streamSpan = spans[1]!;
     expect(querySpan.name).toBe(ClickHouseSpanNames.query);
     expect(querySpan.options?.kind).toBe(ClickHouseSpanKind.CLIENT);
     expect(querySpan.initialAttributes["db.system.name"]).toBe("clickhouse");
@@ -173,7 +185,8 @@ describe("tracer", () => {
     const { tracer, spans } = createRecordingTracer();
     const client = buildClient(tracer);
     const rs = await client.query({ query: "SELECT 1" });
-    const [querySpan, streamSpan] = spans;
+    const querySpan = spans[0]!;
+    const streamSpan = spans[1]!;
     // The query span ends immediately after the HTTP response is received.
     expect(querySpan.ended).toBe(true);
     // The stream span is passed to the ResultSet and owns its lifetime.
@@ -213,14 +226,14 @@ describe("tracer", () => {
       "make_result_set failed",
     );
     // The query span ends normally (HTTP response was received).
-    expect(spans[0].name).toBe(ClickHouseSpanNames.query);
-    expect(spans[0].ended).toBe(true);
-    expect(spans[0].exception).toBeUndefined();
+    expect(spans[0]!.name).toBe(ClickHouseSpanNames.query);
+    expect(spans[0]!.ended).toBe(true);
+    expect(spans[0]!.exception).toBeUndefined();
     // The stream span captures the makeResultSet error.
-    expect(spans[1].name).toBe(ClickHouseSpanNames.query_stream);
-    expect(spans[1].exception?.message).toBe("make_result_set failed");
-    expect(spans[1].status?.code).toBe(ClickHouseSpanStatusCode.ERROR);
-    expect(spans[1].ended).toBe(true);
+    expect(spans[1]!.name).toBe(ClickHouseSpanNames.query_stream);
+    expect(spans[1]!.exception?.message).toBe("make_result_set failed");
+    expect(spans[1]!.status?.code).toBe(ClickHouseSpanStatusCode.ERROR);
+    expect(spans[1]!.ended).toBe(true);
   });
 
   it("emits the operation span via startActiveSpan", async () => {
@@ -248,10 +261,10 @@ describe("tracer", () => {
     const client = buildClient(tracer);
     await client.command({ query: "CREATE TABLE t (a UInt8) ENGINE = Memory" });
     expect(spans).toHaveLength(1);
-    expect(spans[0].name).toBe(ClickHouseSpanNames.command);
-    expect(spans[0].attributes["clickhouse.request.query_id"]).toBe("c-1");
-    expect(spans[0].status).toBeUndefined();
-    expect(spans[0].ended).toBe(true);
+    expect(spans[0]!.name).toBe(ClickHouseSpanNames.command);
+    expect(spans[0]!.attributes["clickhouse.request.query_id"]).toBe("c-1");
+    expect(spans[0]!.status).toBeUndefined();
+    expect(spans[0]!.ended).toBe(true);
   });
 
   it("emits a span for exec()", async () => {
@@ -259,9 +272,9 @@ describe("tracer", () => {
     const client = buildClient(tracer);
     await client.exec({ query: "SELECT 1" });
     expect(spans).toHaveLength(1);
-    expect(spans[0].name).toBe(ClickHouseSpanNames.exec);
-    expect(spans[0].attributes["clickhouse.request.query_id"]).toBe("e-1");
-    expect(spans[0].status).toBeUndefined();
+    expect(spans[0]!.name).toBe(ClickHouseSpanNames.exec);
+    expect(spans[0]!.attributes["clickhouse.request.query_id"]).toBe("e-1");
+    expect(spans[0]!.status).toBeUndefined();
   });
 
   it("emits a span for insert()", async () => {
@@ -269,21 +282,21 @@ describe("tracer", () => {
     const client = buildClient(tracer);
     await client.insert({ table: "my_table", values: [{ a: 1 }] });
     expect(spans).toHaveLength(1);
-    expect(spans[0].name).toBe(ClickHouseSpanNames.insert);
-    expect(spans[0].initialAttributes["db.operation.name"]).toBe("INSERT");
-    expect(spans[0].initialAttributes["db.collection.name"]).toBe("my_table");
-    expect(spans[0].initialAttributes["clickhouse.request.format"]).toBe(
+    expect(spans[0]!.name).toBe(ClickHouseSpanNames.insert);
+    expect(spans[0]!.initialAttributes["db.operation.name"]).toBe("INSERT");
+    expect(spans[0]!.initialAttributes["db.collection.name"]).toBe("my_table");
+    expect(spans[0]!.initialAttributes["clickhouse.request.format"]).toBe(
       "JSONCompactEachRow",
     );
-    expect(spans[0].attributes["clickhouse.request.query_id"]).toBe("i-1");
-    expect(spans[0].status).toBeUndefined();
+    expect(spans[0]!.attributes["clickhouse.request.query_id"]).toBe("i-1");
+    expect(spans[0]!.status).toBeUndefined();
   });
 
   it("records sent_rows for array-based inserts", async () => {
     const { tracer, spans } = createRecordingTracer();
     const client = buildClient(tracer);
     await client.insert({ table: "my_table", values: [{ a: 1 }, { a: 2 }] });
-    const [span] = spans;
+    const span = spans[0]!;
     expect(span.initialAttributes["clickhouse.request.sent_rows"]).toBe(2);
   });
 
@@ -295,7 +308,7 @@ describe("tracer", () => {
     const clientAny = client as any;
     clientAny.valuesEncoder.encodeValues = () => stream;
     await client.insert({ table: "my_table", values: stream as any });
-    const [span] = spans;
+    const span = spans[0]!;
     expect(
       span.initialAttributes["clickhouse.request.sent_rows"],
     ).toBeUndefined();
@@ -320,7 +333,7 @@ describe("tracer", () => {
       }),
     });
     await client.query({ query: "SELECT 1" });
-    expect(spans[0].attributes["db.response.status_code"]).toBe(200);
+    expect(spans[0]!.attributes["db.response.status_code"]).toBe(200);
   });
 
   it("records clickhouse.summary.* attributes when the summary is present", async () => {
@@ -345,7 +358,7 @@ describe("tracer", () => {
       }),
     });
     await client.command({ query: "INSERT INTO t SELECT * FROM s" });
-    const attrs = spans[0].attributes;
+    const attrs = spans[0]!.attributes;
     expect(attrs["db.response.status_code"]).toBe(200);
     expect(attrs["clickhouse.summary.read_rows"]).toBe("10");
     expect(attrs["clickhouse.summary.read_bytes"]).toBe("100");
@@ -382,8 +395,8 @@ describe("tracer", () => {
     });
     await client.query({ query: "SELECT 1" });
     // The summary is attached to the outer clickhouse.query span.
-    const attrs = spans[0].attributes;
-    expect(spans[0].name).toBe(ClickHouseSpanNames.query);
+    const attrs = spans[0]!.attributes;
+    expect(spans[0]!.name).toBe(ClickHouseSpanNames.query);
     expect(attrs["clickhouse.summary.read_rows"]).toBe("6568");
     expect(attrs["clickhouse.summary.total_rows_to_read"]).toBe("6568");
     expect(attrs["clickhouse.summary.elapsed_ns"]).toBe("10693523");
@@ -410,7 +423,7 @@ describe("tracer", () => {
       }),
     });
     await client.command({ query: "INSERT INTO t SELECT * FROM s" });
-    const attrs = spans[0].attributes;
+    const attrs = spans[0]!.attributes;
     expect("clickhouse.summary.memory_usage" in attrs).toBe(false);
     expect("clickhouse.summary.real_time_microseconds" in attrs).toBe(false);
   });
@@ -419,7 +432,7 @@ describe("tracer", () => {
     const { tracer, spans } = createRecordingTracer();
     const client = buildClient(tracer);
     await client.query({ query: "SELECT secret_column FROM secrets" });
-    expect("db.query.text" in spans[0].initialAttributes).toBe(false);
+    expect("db.query.text" in spans[0]!.initialAttributes).toBe(false);
   });
 
   it("attaches db.query.text when dangerously_log_query_text is enabled", async () => {
@@ -431,7 +444,7 @@ describe("tracer", () => {
     );
     await client.query({ query: "SELECT 42" });
     // The query span carries the actual SQL sent, which is the query as written.
-    expect(spans[0].initialAttributes["db.query.text"]).toBe("SELECT 42");
+    expect(spans[0]!.initialAttributes["db.query.text"]).toBe("SELECT 42");
   });
 
   it("attaches db.query.text for command/exec/insert when enabled", async () => {
@@ -467,7 +480,7 @@ describe("tracer", () => {
         "tag.tag_schema_version": 1,
       },
     });
-    const attrs = spans[0].initialAttributes;
+    const attrs = spans[0]!.initialAttributes;
     expect(attrs["tag.route"]).toBe("events.getAgentGraphData");
     expect(attrs["tag.projectId"]).toBe("cmbam0px50001ad08fr8ls6ok");
     expect(attrs["tag.tag_schema_version"]).toBe(1);
@@ -483,7 +496,7 @@ describe("tracer", () => {
       span_attributes: { "db.query.text": "SELECT secret FROM secrets" },
     });
     // db.query.text must never be settable via span_attributes.
-    expect("db.query.text" in spans[0].initialAttributes).toBe(false);
+    expect("db.query.text" in spans[0]!.initialAttributes).toBe(false);
   });
 
   it("does not let span_attributes override db.query.text when the flag is enabled", async () => {
@@ -498,7 +511,7 @@ describe("tracer", () => {
       span_attributes: { "db.query.text": "SELECT secret FROM secrets" },
     });
     // Only the client-controlled query text is recorded, not the caller's.
-    expect(spans[0].initialAttributes["db.query.text"]).toBe("SELECT 1");
+    expect(spans[0]!.initialAttributes["db.query.text"]).toBe("SELECT 1");
   });
 
   it("does not let span_attributes override core attributes", async () => {
@@ -511,7 +524,7 @@ describe("tracer", () => {
         "db.namespace": "hijacked",
       },
     });
-    const attrs = spans[0].initialAttributes;
+    const attrs = spans[0]!.initialAttributes;
     expect(attrs["db.system.name"]).toBe("clickhouse");
     expect(attrs["db.namespace"]).toBe("my_db");
   });
@@ -521,9 +534,9 @@ describe("tracer", () => {
     const client = buildClient(tracer);
     await client.ping();
     expect(spans).toHaveLength(1);
-    expect(spans[0].name).toBe(ClickHouseSpanNames.ping);
-    expect(spans[0].initialAttributes["clickhouse.ping.select"]).toBe(false);
-    expect(spans[0].status).toBeUndefined();
+    expect(spans[0]!.name).toBe(ClickHouseSpanNames.ping);
+    expect(spans[0]!.initialAttributes["clickhouse.ping.select"]).toBe(false);
+    expect(spans[0]!.status).toBeUndefined();
   });
 
   it("records the exception and sets ERROR status when an operation throws", async () => {
@@ -536,13 +549,13 @@ describe("tracer", () => {
     });
     await expect(client.query({ query: "SELECT 1" })).rejects.toThrow("boom");
     expect(spans).toHaveLength(1);
-    expect(spans[0].exception).toBe(failure);
-    expect(spans[0].attributes["error.type"]).toBe("Error");
-    expect(spans[0].status).toEqual({
+    expect(spans[0]!.exception).toBe(failure);
+    expect(spans[0]!.attributes["error.type"]).toBe("Error");
+    expect(spans[0]!.status).toEqual({
       code: ClickHouseSpanStatusCode.ERROR,
       message: "boom",
     });
-    expect(spans[0].ended).toBe(true);
+    expect(spans[0]!.ended).toBe(true);
   });
 
   it("sets error.type and clickhouse.error.code for server-side errors", async () => {
@@ -556,9 +569,9 @@ describe("tracer", () => {
       },
     });
     await expect(client.query({ query: "SELECT 1" })).rejects.toThrow(failure);
-    expect(spans[0].attributes["error.type"]).toBe("ClickHouseError");
-    expect(spans[0].attributes["clickhouse.error.code"]).toBe(62);
-    expect(spans[0].status?.code).toBe(ClickHouseSpanStatusCode.ERROR);
+    expect(spans[0]!.attributes["error.type"]).toBe("ClickHouseError");
+    expect(spans[0]!.attributes["clickhouse.error.code"]).toBe(62);
+    expect(spans[0]!.status?.code).toBe(ClickHouseSpanStatusCode.ERROR);
   });
 
   it("normalizes non-Error throwables before recordException", async () => {
@@ -571,10 +584,10 @@ describe("tracer", () => {
     await expect(client.query({ query: "SELECT 1" })).rejects.toBe(
       "string failure",
     );
-    expect(spans[0].exception).toBeInstanceOf(Error);
-    expect(spans[0].exception?.message).toBe("string failure");
-    expect(spans[0].attributes["error.type"]).toBe("Error");
-    expect(spans[0].status).toEqual({
+    expect(spans[0]!.exception).toBeInstanceOf(Error);
+    expect(spans[0]!.exception?.message).toBe("string failure");
+    expect(spans[0]!.attributes["error.type"]).toBe("Error");
+    expect(spans[0]!.status).toEqual({
       code: ClickHouseSpanStatusCode.ERROR,
       message: "string failure",
     });

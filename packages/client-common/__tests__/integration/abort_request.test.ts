@@ -106,7 +106,7 @@ describe("abort request", () => {
                 shouldAbort ? controller.signal : undefined,
             })
             .then((r) => r.json<{ foo: number }>())
-            .then((r) => results.push(r[0].foo));
+            .then((r) => results.push(r[0]!.foo));
           // this way, the cancelled request will not cancel the others
           if (shouldAbort) {
             return requestPromise.catch(() => {

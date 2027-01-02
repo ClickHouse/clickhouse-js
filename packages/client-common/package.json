@@ -24,6 +24,7 @@
     "pack": "npm pack",
     "prepack": "cp ../../LICENSE .",
     "typecheck": "tsc --noEmit",
+    "typecheck:tests": "tsc -p tsconfig.test.json",
     "lint": "eslint --max-warnings=0 .",
     "lint:fix": "eslint . --fix",
     "build": "rm -rf dist; tsc"

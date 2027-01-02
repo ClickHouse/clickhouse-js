@@ -18,6 +18,7 @@
   },
   "scripts": {
     "typecheck": "npm --workspaces run typecheck",
+    "typecheck:tests": "npm --workspaces --if-present run typecheck:tests",
     "lint": "npm --workspaces run lint",
     "lint:fix": "npm --workspaces run lint:fix",
     "build": "npm run --workspaces build",

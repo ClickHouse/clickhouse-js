@@ -45,14 +45,14 @@ export async function getServerVersion(
     );
   }
 
-  const major = parseInt(versionMatch[1], 10);
+  const major = parseInt(versionMatch[1]!, 10);
   if (isNaN(major)) {
     throw new Error(
       `Unable to parse ClickHouse server major version component from string: ${versionMatch[1]}`,
     );
   }
 
-  const minor = parseInt(versionMatch[2], 10);
+  const minor = parseInt(versionMatch[2]!, 10);
   if (isNaN(minor)) {
     throw new Error(
       `Unable to parse ClickHouse server minor version component from string: ${versionMatch[2]}`,

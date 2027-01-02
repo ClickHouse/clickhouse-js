@@ -25,7 +25,7 @@ describe("response compression", () => {
     });
 
     const response = await rs.json<{ number: string }>();
-    const last = response[response.length - 1];
+    const last = response[response.length - 1]!;
     expect(last.number).toBe("19999");
   });
 });

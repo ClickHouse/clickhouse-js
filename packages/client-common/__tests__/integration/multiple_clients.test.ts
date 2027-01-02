@@ -30,7 +30,7 @@ describe("multiple clients", () => {
             format: "JSONEachRow",
           })
           .then((r) => r.json<{ sum: number }>())
-          .then((json) => results.push(json[0].sum)),
+          .then((json) => results.push(json[0]!.sum)),
       ),
     );
     expect(results.sort((a, b) => a - b)).toEqual([1, 3, 6, 10, 15]);
@@ -43,7 +43,7 @@ describe("multiple clients", () => {
       clients.map((client, i) => createSimpleTable(client, tableName(i))),
     );
     for (let i = 0; i < CLIENTS_COUNT; i++) {
-      const result = await clients[i].query({
+      const result = await clients[i]!.query({
         query: `EXISTS ${tableName(i)}`,
         format: "TabSeparated",
       });
@@ -73,7 +73,7 @@ describe("multiple clients", () => {
     it("should be able to send parallel inserts (arrays)", async () => {
       const id = guid();
       const tableName = `multiple_clients_insert_arrays_test__${id}`;
-      await createSimpleTable(clients[0], tableName);
+      await createSimpleTable(clients[0]!, tableName);
       await Promise.all(
         clients.map((client, i) =>
           client.insert({
@@ -83,7 +83,7 @@ describe("multiple clients", () => {
           }),
         ),
       );
-      const result = await clients[0].query({
+      const result = await clients[0]!.query({
         query: `SELECT * FROM ${tableName} ORDER BY id ASC`,
         format: "JSONEachRow",
       });

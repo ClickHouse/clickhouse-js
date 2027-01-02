@@ -62,12 +62,16 @@ The shared (common) sources live in `packages/client-common` and are bundled int
 
 ### Type checking and linting
 
-Both checks can be run manually:
+These checks can be run manually:
 
 ```bash
 npm run typecheck
+npm run typecheck:tests
 npm run lint:fix
 ```
+
+In the client packages, `npm run typecheck` checks only `src/`. `npm run typecheck:tests` checks the tests of
+`packages/client-common`.
 
 Formatting can be checked or applied repo-wide with:
 

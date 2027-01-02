@@ -15,10 +15,13 @@ export function getTestLogConfig(
 ): BaseClickHouseClientConfigOptions["log"] {
   const level =
     config.log?.level ??
-    (!process.env.LOG_LEVEL || process.env.LOG_LEVEL === "undefined"
+    (!process.env["LOG_LEVEL"] || process.env["LOG_LEVEL"] === "undefined"
       ? undefined
       : ClickHouseLogLevel[
-          process.env.LOG_LEVEL as keyof typeof ClickHouseLogLevel
+          process.env["LOG_LEVEL"] as Exclude<
+            keyof typeof ClickHouseLogLevel,
+            number
+          >
         ]);
   return {
     LoggerClass: TestLogger,

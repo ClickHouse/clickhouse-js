@@ -51,8 +51,9 @@ the report.
   what the change touches (commands in `review-core.md`):
   - client code: the unit tests of the changed packages, then the
     integration tests;
-  - types only: `npm run typecheck`, and read the types of changed test files
-    (in the client packages, `typecheck` checks only `src/`);
+  - types only: `npm run typecheck` and `npm run typecheck:tests`, and read the
+    types of changed test files in `client-node` and `client-web` (no script
+    checks them);
   - CI workflows, scripts or the test harness: run the changed script or a
     dry run of it, and the harness's own tests. Do not run the client
     integration suites for them.
