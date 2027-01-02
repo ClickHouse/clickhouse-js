@@ -67,16 +67,14 @@ function formatQueryParamsInternal({
   }
 
   if (Array.isArray(value)) {
-    return `[${value
-      .map((v) =>
-        formatQueryParamsInternal({
-          value: v,
-          wrapStringInQuotes: true,
-          printNullAsKeyword: true,
-          isInArrayOrTuple: true,
-        }),
-      )
-      .join(",")}]`;
+    return `[${Array.from(value, (v) =>
+      formatQueryParamsInternal({
+        value: v,
+        wrapStringInQuotes: true,
+        printNullAsKeyword: true,
+        isInArrayOrTuple: true,
+      }),
+    ).join(",")}]`;
   }
 
   if (value instanceof Date) {
@@ -100,16 +98,14 @@ function formatQueryParamsInternal({
 
   // (42,'foo',NULL)
   if (value instanceof TupleParam) {
-    return `(${value.values
-      .map((v) =>
-        formatQueryParamsInternal({
-          value: v,
-          wrapStringInQuotes: true,
-          printNullAsKeyword: true,
-          isInArrayOrTuple: true,
-        }),
-      )
-      .join(",")})`;
+    return `(${Array.from(value.values, (v) =>
+      formatQueryParamsInternal({
+        value: v,
+        wrapStringInQuotes: true,
+        printNullAsKeyword: true,
+        isInArrayOrTuple: true,
+      }),
+    ).join(",")})`;
   }
 
   if (value instanceof Map) {
