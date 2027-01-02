@@ -12,6 +12,30 @@ beforeEach(() => {
 });
 
 describe("[Node.js] NodeClickHouseClient query method", () => {
+  it("preserves sparse nullable query arrays in the HTTP request", async () => {
+    const client = new NodeClickHouseClient({
+      impl: NodeConfigImpl,
+      url: "http://localhost:8123",
+    });
+    const httpRequestStub = vi.spyOn(Http, "request");
+    const request = stubClientRequest();
+    httpRequestStub.mockReturnValue(request);
+    const sparse: (number | undefined)[] = new Array(1);
+    const queryPromise = client.query({
+      query: "SELECT length({values:Array(Nullable(UInt8))})",
+      query_params: { values: sparse },
+      format: "CSV",
+    });
+    await emitResponseBody(request, "1\n");
+    const result = await queryPromise;
+    await result.text();
+    await client.close();
+    const [url] = httpRequestStub.mock.calls[0];
+    expect(new URL(String(url)).searchParams.get("param_values")).toBe(
+      "[NULL]",
+    );
+  });
+
   it("should call query method and return ResultSet", async () => {
     // Create a client instance using the internal constructor
     const client = new NodeClickHouseClient({

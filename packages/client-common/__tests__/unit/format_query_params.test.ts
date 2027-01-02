@@ -2,6 +2,28 @@ import { describe, it, expect } from "vitest";
 import { formatQueryParams, TupleParam } from "../../src/index";
 
 describe("formatQueryParams", () => {
+  it("preserves missing array elements as NULL in query parameters", () => {
+    const sparse: (number | undefined)[] = new Array(1);
+    expect(formatQueryParams({ value: sparse })).toBe("[NULL]");
+    sparse[2] = 7;
+    expect(formatQueryParams({ value: sparse })).toBe("[NULL,NULL,7]");
+    expect(formatQueryParams({ value: [[7, 8], sparse] })).toBe(
+      "[[7,8],[NULL,NULL,7]]",
+    );
+    expect(formatQueryParams({ value: [7, 8, 9] })).toBe("[7,8,9]");
+    expect(formatQueryParams({ value: [undefined, undefined, 7] })).toBe(
+      "[NULL,NULL,7]",
+    );
+  });
+
+  it("preserves missing tuple elements as NULL in query parameters", () => {
+    const sparse: (number | undefined)[] = new Array(2);
+    sparse[1] = 7;
+    expect(formatQueryParams({ value: new TupleParam(sparse) })).toBe(
+      "(NULL,7)",
+    );
+  });
+
   it("formats null", () => {
     expect(
       formatQueryParams({
